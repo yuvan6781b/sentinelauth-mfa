@@ -480,22 +480,38 @@ function resetAdminSignupRole() {
   hideAlert('adminPasscodeAlert');
 }
 
-$('tabLoginBtn').addEventListener('click', () => {
+function activateLoginTab(prefillEmail) {
   $('tabLoginBtn').classList.add('active');
   $('tabRegisterBtn').classList.remove('active');
   $('loginForm').classList.remove('hidden');
   $('registerForm').classList.add('hidden');
+  if (prefillEmail) {
+    $('loginEmail').value = prefillEmail;
+    $('loginPassword').value = '';
+  } else if ($('regEmail').value.trim() && !$('loginEmail').value.trim()) {
+    $('loginEmail').value = $('regEmail').value.trim();
+  }
   hideAlert('authAlert');
   resetAdminSignupRole();
-});
+}
 
-$('tabRegisterBtn').addEventListener('click', () => {
+function activateRegisterTab() {
   $('tabRegisterBtn').classList.add('active');
   $('tabLoginBtn').classList.remove('active');
   $('registerForm').classList.remove('hidden');
   $('loginForm').classList.add('hidden');
+  if ($('loginEmail').value.trim() && !$('regEmail').value.trim()) {
+    $('regEmail').value = $('loginEmail').value.trim();
+  }
   hideAlert('authAlert');
   resetAdminSignupRole();
+}
+
+$('tabLoginBtn').addEventListener('click', () => activateLoginTab());
+$('tabRegisterBtn').addEventListener('click', () => activateRegisterTab());
+
+['loginEmail', 'loginPassword', 'regUsername', 'regEmail', 'regPassword'].forEach((id) => {
+  $(id).addEventListener('input', () => hideAlert('authAlert'));
 });
 
 $('regRoleUserBtn').addEventListener('click', () => {
@@ -639,7 +655,21 @@ $('registerForm').addEventListener('submit', async (e) => {
       $('regCodesModal').classList.remove('hidden');
     }
   } catch (err) {
-    showAlert('authAlert', err.message);
+    const alertEl = $('authAlert');
+    alertEl.replaceChildren();
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = err.message;
+    alertEl.appendChild(msgSpan);
+    if (String(err.message || '').toLowerCase().includes('already exists')) {
+      const switchBtn = document.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'btn-secondary';
+      switchBtn.style.marginLeft = '10px';
+      switchBtn.textContent = 'Switch to Sign In';
+      switchBtn.addEventListener('click', () => activateLoginTab($('regEmail').value.trim()));
+      alertEl.appendChild(switchBtn);
+    }
+    alertEl.classList.remove('hidden', 'success');
   }
 });
 

@@ -68,6 +68,7 @@ export function AuthPortal() {
   const [fillingDemo, setFillingDemo] = useState<UserRole | null>(null);
   const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [emailConflict, setEmailConflict] = useState(false);
   const [demoNotice, setDemoNotice] = useState<string | null>(null);
 
   // Admin role unlock state during Sign Up
@@ -82,7 +83,7 @@ export function AuthPortal() {
   const [adminPasscodeError, setAdminPasscodeError] = useState<string | null>(null);
   const [adminUnlockNotice, setAdminUnlockNotice] = useState<string | null>(null);
 
-  const policy = checkPasswordPolicy(password);
+  const policy = checkPasswordPolicy(password.trim());
 
   // Sync default MFA tab when challenge starts
   useEffect(() => {
@@ -163,6 +164,7 @@ export function AuthPortal() {
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorMsg(null);
+    setEmailConflict(false);
     setDemoNotice(null);
     setLockedUntil(null);
     setRole('member');
@@ -240,6 +242,7 @@ export function AuthPortal() {
 
   const handleFillDemo = async (demoRole: UserRole) => {
     setErrorMsg(null);
+    setEmailConflict(false);
     setDemoNotice(null);
     setLockedUntil(null);
     setFillingDemo(demoRole);
@@ -261,12 +264,13 @@ export function AuthPortal() {
   const handlePrimarySubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setEmailConflict(false);
     setDemoNotice(null);
     setSubmitting(true);
 
     try {
       if (mode === 'login') {
-        await login(email, password);
+        await login(email.trim(), password.trim());
       } else {
         if (role === 'admin' && (!adminUnlocked || !adminGrantToken)) {
           setErrorMsg('Please unlock the Admin option with the admin passcode first.');
@@ -279,15 +283,15 @@ export function AuthPortal() {
           setSubmitting(false);
           return;
         }
-        if (password !== confirmPassword) {
+        if (password.trim() !== confirmPassword.trim()) {
           setErrorMsg('Passwords do not match.');
           setSubmitting(false);
           return;
         }
         await register(
-          fullName,
-          email,
-          password,
+          fullName.trim(),
+          email.trim(),
+          password.trim(),
           role,
           role === 'admin' ? adminGrantToken ?? undefined : undefined
         );
@@ -295,6 +299,7 @@ export function AuthPortal() {
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
+        setEmailConflict(err.status === 409 || err.message.toLowerCase().includes('already exists'));
         if (err.lockedUntil) {
           setLockedUntil(err.lockedUntil);
         }
@@ -550,6 +555,19 @@ export function AuthPortal() {
                             Lockout active · {formatDuration(lockRemainingSec)} remaining
                           </p>
                         )}
+                        {emailConflict && mode === 'register' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              switchMode('login');
+                              setPassword('');
+                              setConfirmPassword('');
+                            }}
+                            className="mt-2.5 inline-flex min-h-[36px] items-center rounded-lg bg-slate-900 px-3 text-xs font-semibold text-amber-400 hover:bg-slate-800 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500"
+                          >
+                            Switch to Sign In{email.trim() ? ` as ${email.trim()}` : ''}
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -753,7 +771,12 @@ export function AuthPortal() {
                         required
                         autoComplete="email"
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (lockedUntil) setLockedUntil(null);
+                          if (errorMsg) setErrorMsg(null);
+                          if (emailConflict) setEmailConflict(false);
+                        }}
                         placeholder="alex.rivera@enterprise.io"
                         className="h-12 w-full rounded-xl border border-slate-300 bg-white px-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/25 dark:border-white/15 dark:bg-[#090A0F] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus-visible:ring-sky-400/25"
                       />

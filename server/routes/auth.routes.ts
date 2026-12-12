@@ -392,7 +392,7 @@ router.post('/register', authRateLimiter, async (req, res) => {
   });
 
   if (outcome.conflict) {
-    res.status(409).json({ error: 'An account with this email already exists.' });
+    res.status(409).json({ error: 'An account with this email already exists. Switch to Sign In to log in.' });
     return;
   }
 

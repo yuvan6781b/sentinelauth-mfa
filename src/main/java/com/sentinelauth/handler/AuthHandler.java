@@ -187,8 +187,8 @@ public class AuthHandler implements HttpHandler {
         }
 
         String normalizedEmail = email.toLowerCase();
-        if (userDao.findByEmail(normalizedEmail).isPresent() || userDao.findByUsername(username).isPresent()) {
-            HttpUtil.sendError(exchange, 409, "An account with this email or username already exists.");
+        if (userDao.findByEmail(normalizedEmail).isPresent()) {
+            HttpUtil.sendError(exchange, 409, "An account with this email already exists. Switch to Sign In to log in.");
             return;
         }
 

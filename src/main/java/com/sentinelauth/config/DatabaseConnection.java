@@ -29,7 +29,7 @@ public class DatabaseConnection {
         String[] ddlStatements = new String[] {
                 "CREATE TABLE IF NOT EXISTS users (" +
                         "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
-                        "username VARCHAR(64) NOT NULL UNIQUE, " +
+                        "username VARCHAR(64) NOT NULL, " +
                         "email VARCHAR(255) NOT NULL UNIQUE, " +
                         "password_hash VARCHAR(255) NOT NULL, " +
                         "role ENUM('USER', 'ADMIN') NOT NULL DEFAULT 'USER', " +
@@ -108,6 +108,26 @@ public class DatabaseConnection {
             for (String ddl : ddlStatements) {
                 st.execute(ddl);
             }
+            dropUsernameUniqueIndexIfPresent(conn);
+        }
+    }
+
+    private void dropUsernameUniqueIndexIfPresent(Connection conn) {
+        String findIndexSql = "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS " +
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' " +
+                "AND COLUMN_NAME = 'username' AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'";
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(findIndexSql);
+             java.sql.ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String indexName = rs.getString("INDEX_NAME");
+                if (indexName != null && indexName.matches("[A-Za-z0-9_]+")) {
+                    try (Statement dropSt = conn.createStatement()) {
+                        dropSt.execute("ALTER TABLE users DROP INDEX `" + indexName + "`");
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+            // Keep running if MySQL user lacks metadata or ALTER privileges
         }
     }
 }
