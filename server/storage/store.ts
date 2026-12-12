@@ -60,6 +60,11 @@ export async function readDatabase(): Promise<AuthDatabase> {
           rawSettings.lockoutDurationMinutes >= 1
             ? rawSettings.lockoutDurationMinutes
             : DEFAULT_SETTINGS.lockoutDurationMinutes,
+        adminPasscodeHash:
+          typeof rawSettings?.adminPasscodeHash === 'string' &&
+          rawSettings.adminPasscodeHash.startsWith('scrypt$')
+            ? rawSettings.adminPasscodeHash
+            : null,
       },
     };
   } catch (err) {

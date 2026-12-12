@@ -7,6 +7,11 @@ export function getAuthSecret(): string {
   return configured && configured.length >= 16 ? configured : runtimeSecret;
 }
 
+export function getAdminSignupPasscode(): string | null {
+  const configured = process.env.ADMIN_SIGNUP_PASSCODE?.trim();
+  return configured && configured.length > 0 ? configured : null;
+}
+
 export const SECURITY_POLICY = {
   scrypt: {
     N: 16384,

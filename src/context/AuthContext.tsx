@@ -25,7 +25,8 @@ interface AuthContextValue {
     fullName: string,
     email: string,
     password: string,
-    role: UserRole
+    role: UserRole,
+    adminGrantToken?: string
   ) => Promise<void>;
   verifyMfa: (method: MfaMethod, code: string) => Promise<void>;
   cancelMfaChallenge: () => void;
@@ -142,10 +143,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(
-    async (fullName: string, email: string, password: string, role: UserRole) => {
+    async (
+      fullName: string,
+      email: string,
+      password: string,
+      role: UserRole,
+      adminGrantToken?: string
+    ) => {
       setSignedOutAlert(null);
       revocationHandledRef.current = false;
-      const res = await authApi.register({ fullName, email, password, role });
+      const res = await authApi.register({ fullName, email, password, role, adminGrantToken });
       setToken(res.token);
       setUser(res.user);
       setSession(res.session);

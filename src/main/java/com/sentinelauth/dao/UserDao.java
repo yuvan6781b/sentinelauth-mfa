@@ -10,10 +10,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Optional;
+import java.util.TimeZone;
 
 public class UserDao {
+    private static final TimeZone UTC_TZ = TimeZone.getTimeZone("UTC");
     private final DatabaseConnection db;
 
     public UserDao(DatabaseConnection db) {
@@ -83,7 +86,7 @@ public class UserDao {
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, newFailedCount);
             if (lockedUntil != null) {
-                ps.setTimestamp(2, lockedUntil);
+                ps.setTimestamp(2, lockedUntil, Calendar.getInstance(UTC_TZ));
             } else {
                 ps.setNull(2, java.sql.Types.TIMESTAMP);
             }
@@ -161,11 +164,12 @@ public class UserDao {
         u.setTotpSecret(rs.getString("totp_secret"));
         u.setTotpEnabled(rs.getBoolean("totp_enabled"));
         u.setEmailOtpEnabled(rs.getBoolean("email_otp_enabled"));
+        Calendar utcCal = Calendar.getInstance(UTC_TZ);
         u.setFailedAttempts(rs.getInt("failed_attempts"));
-        u.setLockedUntil(rs.getTimestamp("locked_until"));
+        u.setLockedUntil(rs.getTimestamp("locked_until", utcCal));
         u.setActive(rs.getBoolean("is_active"));
-        u.setCreatedAt(rs.getTimestamp("created_at"));
-        u.setUpdatedAt(rs.getTimestamp("updated_at"));
+        u.setCreatedAt(rs.getTimestamp("created_at", utcCal));
+        u.setUpdatedAt(rs.getTimestamp("updated_at", utcCal));
         return u;
     }
 }

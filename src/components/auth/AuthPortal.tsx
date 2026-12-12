@@ -11,6 +11,7 @@ import {
   Mail,
   ShieldCheck,
   Smartphone,
+  Unlock,
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -68,6 +69,18 @@ export function AuthPortal() {
   const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [demoNotice, setDemoNotice] = useState<string | null>(null);
+
+  // Admin role unlock state during Sign Up
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [adminGrantToken, setAdminGrantToken] = useState<string | null>(null);
+  const [showAdminPasscodePrompt, setShowAdminPasscodePrompt] = useState(false);
+  const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState<boolean | null>(null);
+  const [adminPasscodeInput, setAdminPasscodeInput] = useState('');
+  const [adminPasscodeConfirm, setAdminPasscodeConfirm] = useState('');
+  const [showAdminPasscode, setShowAdminPasscode] = useState(false);
+  const [verifyingAdminPasscode, setVerifyingAdminPasscode] = useState(false);
+  const [adminPasscodeError, setAdminPasscodeError] = useState<string | null>(null);
+  const [adminUnlockNotice, setAdminUnlockNotice] = useState<string | null>(null);
 
   const policy = checkPasswordPolicy(password);
 
@@ -152,6 +165,77 @@ export function AuthPortal() {
     setErrorMsg(null);
     setDemoNotice(null);
     setLockedUntil(null);
+    setRole('member');
+    setAdminUnlocked(false);
+    setAdminGrantToken(null);
+    setShowAdminPasscodePrompt(false);
+    setAdminPasscodeInput('');
+    setAdminPasscodeConfirm('');
+    setShowAdminPasscode(false);
+    setAdminPasscodeError(null);
+    setAdminUnlockNotice(null);
+  };
+
+  const handleAdminRoleClick = async () => {
+    if (adminUnlocked && adminGrantToken) {
+      setRole('admin');
+      setShowAdminPasscodePrompt(false);
+      setAdminPasscodeError(null);
+      return;
+    }
+
+    setAdminPasscodeError(null);
+    setAdminUnlockNotice(null);
+    setShowAdminPasscodePrompt(true);
+    try {
+      const status = await authApi.getAdminPasscodeStatus();
+      setAdminPasscodeConfigured(status.configured);
+    } catch {
+      setAdminPasscodeConfigured(true);
+    }
+  };
+
+  const handleVerifyAdminPasscode = async () => {
+    setAdminPasscodeError(null);
+    const trimmed = adminPasscodeInput.trim();
+    if (!trimmed) {
+      setAdminPasscodeError('Please enter the admin passcode.');
+      return;
+    }
+
+    if (adminPasscodeConfigured === false) {
+      if (trimmed.length < 4) {
+        setAdminPasscodeError('Admin passcode must be at least 4 characters.');
+        return;
+      }
+      if (trimmed !== adminPasscodeConfirm.trim()) {
+        setAdminPasscodeError('Admin passcodes do not match.');
+        return;
+      }
+    }
+
+    setVerifyingAdminPasscode(true);
+    try {
+      const res =
+        adminPasscodeConfigured === false
+          ? await authApi.setupAdminPasscode(trimmed)
+          : await authApi.verifyAdminPasscode(trimmed);
+
+      setAdminGrantToken(res.adminGrantToken);
+      setAdminUnlocked(true);
+      setAdminPasscodeConfigured(true);
+      setShowAdminPasscodePrompt(false);
+      setAdminPasscodeInput('');
+      setAdminPasscodeConfirm('');
+      setShowAdminPasscode(false);
+      setAdminUnlockNotice('Admin option enabled. Click Admin above to select it.');
+    } catch (err) {
+      setAdminPasscodeError(
+        err instanceof ApiError ? err.message : 'Unable to verify admin passcode.'
+      );
+    } finally {
+      setVerifyingAdminPasscode(false);
+    }
   };
 
   const handleFillDemo = async (demoRole: UserRole) => {
@@ -184,6 +268,12 @@ export function AuthPortal() {
       if (mode === 'login') {
         await login(email, password);
       } else {
+        if (role === 'admin' && (!adminUnlocked || !adminGrantToken)) {
+          setErrorMsg('Please unlock the Admin option with the admin passcode first.');
+          setShowAdminPasscodePrompt(true);
+          setSubmitting(false);
+          return;
+        }
         if (!policy.isAcceptable) {
           setErrorMsg('Please meet all password strength requirements before continuing.');
           setSubmitting(false);
@@ -194,7 +284,13 @@ export function AuthPortal() {
           setSubmitting(false);
           return;
         }
-        await register(fullName, email, password, role);
+        await register(
+          fullName,
+          email,
+          password,
+          role,
+          role === 'admin' ? adminGrantToken ?? undefined : undefined
+        );
       }
     } catch (err) {
       if (err instanceof ApiError) {
@@ -487,7 +583,11 @@ export function AuthPortal() {
                           <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
-                              onClick={() => setRole('member')}
+                              onClick={() => {
+                                setRole('member');
+                                setShowAdminPasscodePrompt(false);
+                                setAdminPasscodeError(null);
+                              }}
                               className={`min-h-[48px] rounded-xl border text-sm font-medium transition-colors ${
                                 role === 'member'
                                   ? 'border-amber-500 bg-slate-900 text-amber-400 dark:border-sky-400 dark:bg-blue-600 dark:text-white'
@@ -498,16 +598,144 @@ export function AuthPortal() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setRole('admin')}
-                              className={`min-h-[48px] rounded-xl border text-sm font-medium transition-colors ${
+                              onClick={() => void handleAdminRoleClick()}
+                              className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition-colors ${
                                 role === 'admin'
                                   ? 'border-amber-500 bg-slate-900 text-amber-400 dark:border-pink-500 dark:bg-pink-600 dark:text-white'
-                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#090A0F] dark:text-slate-300'
+                                  : adminUnlocked
+                                    ? 'border-emerald-500 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/60 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:bg-emerald-500/25'
+                                    : 'border-slate-300 bg-slate-100 text-slate-600 hover:border-amber-500/60 hover:text-slate-900 dark:border-white/15 dark:bg-[#090A0F] dark:text-slate-400 dark:hover:border-pink-500/50 dark:hover:text-slate-200'
                               }`}
                             >
-                              Admin
+                              {adminUnlocked ? (
+                                <Unlock className="h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <Lock className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span>{adminUnlocked ? 'Admin (Enabled)' : 'Admin'}</span>
                             </button>
                           </div>
+
+                          {adminUnlockNotice && (
+                            <div
+                              role="status"
+                              className="mt-2.5 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200"
+                            >
+                              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                              <span>{adminUnlockNotice}</span>
+                            </div>
+                          )}
+
+                          {showAdminPasscodePrompt && !adminUnlocked && (
+                            <div className="mt-3 space-y-3 rounded-xl border border-amber-500/40 bg-white p-4 dark:border-pink-500/40 dark:bg-[#090A0F]">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-pink-300">
+                                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                                    <span>
+                                      {adminPasscodeConfigured === false
+                                        ? 'Set First-Run Admin Passcode'
+                                        : 'Enter Admin Passcode'}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                                    {adminPasscodeConfigured === false
+                                      ? 'Choose any admin passcode (4+ characters) to protect and unlock Admin registration.'
+                                      : 'Enter the admin passcode to enable the Admin role option.'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {adminPasscodeError && (
+                                <div
+                                  role="alert"
+                                  className="flex items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200"
+                                >
+                                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+                                  <span>{adminPasscodeError}</span>
+                                </div>
+                              )}
+
+                              <div className="relative">
+                                <input
+                                  type={showAdminPasscode ? 'text' : 'password'}
+                                  value={adminPasscodeInput}
+                                  onChange={(e) => setAdminPasscodeInput(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleVerifyAdminPasscode();
+                                    }
+                                  }}
+                                  placeholder={
+                                    adminPasscodeConfigured === false
+                                      ? 'Create admin passcode (4+ chars)'
+                                      : 'Enter admin passcode'
+                                  }
+                                  aria-label="Admin passcode"
+                                  className="h-11 w-full rounded-xl border border-slate-300 bg-white pr-11 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-white/15 dark:bg-[#121520] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-pink-400"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAdminPasscode((prev) => !prev)}
+                                  aria-label={
+                                    showAdminPasscode ? 'Hide admin passcode' : 'Show admin passcode'
+                                  }
+                                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                >
+                                  {showAdminPasscode ? (
+                                    <EyeOff className="h-4 w-4" />
+                                  ) : (
+                                    <Eye className="h-4 w-4" />
+                                  )}
+                                </button>
+                              </div>
+
+                              {adminPasscodeConfigured === false && (
+                                <input
+                                  type={showAdminPasscode ? 'text' : 'password'}
+                                  value={adminPasscodeConfirm}
+                                  onChange={(e) => setAdminPasscodeConfirm(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleVerifyAdminPasscode();
+                                    }
+                                  }}
+                                  placeholder="Confirm admin passcode"
+                                  aria-label="Confirm admin passcode"
+                                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-white/15 dark:bg-[#121520] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-pink-400"
+                                />
+                              )}
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={verifyingAdminPasscode || adminPasscodeConfigured === null}
+                                  onClick={() => void handleVerifyAdminPasscode()}
+                                  className="min-h-[40px] flex-1 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-amber-400 transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-pink-600 dark:text-white dark:hover:bg-pink-500"
+                                >
+                                  {verifyingAdminPasscode
+                                    ? 'Verifying...'
+                                    : adminPasscodeConfigured === false
+                                      ? 'Save & Enable Admin'
+                                      : 'Unlock Admin Option'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowAdminPasscodePrompt(false);
+                                    setAdminPasscodeInput('');
+                                    setAdminPasscodeConfirm('');
+                                    setAdminPasscodeError(null);
+                                  }}
+                                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#121520] dark:text-slate-300 dark:hover:bg-white/5"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </>
                     )}

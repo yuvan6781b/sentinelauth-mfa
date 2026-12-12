@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { SECURITY_POLICY } from '../config/security.ts';
+import { getAdminSignupPasscode, SECURITY_POLICY } from '../config/security.ts';
 import { evaluatePasswordStrength, hashPassword, verifyPassword } from '../crypto/password.ts';
 import {
   generateBackupCodes,
@@ -178,11 +178,120 @@ router.post('/demo-account', authRateLimiter, async (req, res) => {
   });
 });
 
+interface AdminSignupTokenPayload extends Record<string, unknown> {
+  type: 'admin_signup';
+}
+
+function verifyEnvPasscode(candidate: string, envPasscode: string): boolean {
+  const actual = crypto.createHash('sha256').update(candidate).digest();
+  const expected = crypto.createHash('sha256').update(envPasscode).digest();
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+router.get('/admin-passcode/status', async (_req, res) => {
+  const envPasscode = getAdminSignupPasscode();
+  const db = await readDatabase();
+  const configured = Boolean(envPasscode || db.settings.adminPasscodeHash);
+  res.json({ configured });
+});
+
+router.post('/admin-passcode/setup', authRateLimiter, async (req, res) => {
+  const envPasscode = getAdminSignupPasscode();
+  if (envPasscode) {
+    res.status(409).json({ error: 'Admin passcode is already configured by the server.' });
+    return;
+  }
+
+  const passcode = extractNonEmptyString(req.body?.passcode, 128);
+  if (!passcode || passcode.length < 4) {
+    res.status(400).json({ error: 'Admin passcode must be at least 4 characters.' });
+    return;
+  }
+
+  const ipAddress = getClientIp(req);
+  const userAgent = getUserAgent(req);
+  const passcodeHash = await hashPassword(passcode);
+
+  const outcome = await mutateDatabase((db) => {
+    if (db.settings.adminPasscodeHash) {
+      return { conflict: true as const };
+    }
+    db.settings.adminPasscodeHash = passcodeHash;
+    appendAuditLog(db, {
+      userId: null,
+      email: 'system@sentinelauth.local',
+      eventType: 'ADMIN_PASSCODE_CONFIGURED',
+      outcome: 'success',
+      details: 'Configured server-side scrypt hash for Admin signup passcode.',
+      ipAddress,
+      userAgent,
+    });
+    return { conflict: false as const };
+  });
+
+  if (outcome.conflict) {
+    res.status(409).json({ error: 'Admin passcode is already configured.' });
+    return;
+  }
+
+  const adminGrantToken = signToken<AdminSignupTokenPayload>(
+    { type: 'admin_signup' },
+    10 * 60 * 1000
+  );
+  res.status(201).json({ verified: true, configured: true, adminGrantToken });
+});
+
+router.post('/admin-passcode/verify', authRateLimiter, async (req, res) => {
+  const passcode = extractNonEmptyString(req.body?.passcode, 128);
+  if (!passcode) {
+    res.status(400).json({ error: 'Admin passcode is required.' });
+    return;
+  }
+
+  const envPasscode = getAdminSignupPasscode();
+  const db = await readDatabase();
+  let isValid = false;
+
+  if (envPasscode) {
+    isValid = verifyEnvPasscode(passcode, envPasscode);
+  } else if (db.settings.adminPasscodeHash) {
+    isValid = await verifyPassword(passcode, db.settings.adminPasscodeHash);
+  } else {
+    res.status(400).json({ error: 'No admin passcode configured yet. Set one first.' });
+    return;
+  }
+
+  if (!isValid) {
+    const ipAddress = getClientIp(req);
+    const userAgent = getUserAgent(req);
+    await mutateDatabase((mutDb) => {
+      appendAuditLog(mutDb, {
+        userId: null,
+        email: 'signup@sentinelauth.local',
+        eventType: 'ADMIN_PASSCODE_FAILED',
+        outcome: 'blocked',
+        details: 'Rejected invalid Admin signup passcode attempt.',
+        ipAddress,
+        userAgent,
+      });
+    });
+    res.status(401).json({ error: 'Incorrect admin passcode. Admin option remains locked.' });
+    return;
+  }
+
+  const adminGrantToken = signToken<AdminSignupTokenPayload>(
+    { type: 'admin_signup' },
+    10 * 60 * 1000
+  );
+  res.json({ verified: true, adminGrantToken });
+});
+
 router.post('/register', authRateLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   const fullName = normalizeFullName(req.body?.fullName);
   const password = extractNonEmptyString(req.body?.password, SECURITY_POLICY.password.maxLength);
   const requestedRole: UserRole = req.body?.role === 'admin' ? 'admin' : 'member';
+  const adminGrantToken = extractNonEmptyString(req.body?.adminGrantToken, 2048);
 
   if (!email) {
     res.status(400).json({ error: 'Please provide a valid email address.' });
@@ -195,6 +304,18 @@ router.post('/register', authRateLimiter, async (req, res) => {
   if (!password) {
     res.status(400).json({ error: 'Password is required.' });
     return;
+  }
+
+  if (requestedRole === 'admin') {
+    const grantPayload = adminGrantToken
+      ? verifyToken<AdminSignupTokenPayload>(adminGrantToken)
+      : null;
+    if (!grantPayload || grantPayload.type !== 'admin_signup') {
+      res.status(403).json({
+        error: 'Valid admin passcode verification is required to register an Admin account.',
+      });
+      return;
+    }
   }
 
   const strength = evaluatePasswordStrength(password);

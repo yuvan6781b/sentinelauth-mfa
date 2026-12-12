@@ -95,7 +95,37 @@ export const authApi = {
     );
   },
 
-  register(payload: { email: string; fullName: string; password: string; role: UserRole }) {
+  getAdminPasscodeStatus() {
+    return requestJson<{ configured: boolean }>('/api/auth/admin-passcode/status');
+  },
+
+  setupAdminPasscode(passcode: string) {
+    return requestJson<{ verified: boolean; configured: boolean; adminGrantToken: string }>(
+      '/api/auth/admin-passcode/setup',
+      {
+        method: 'POST',
+        body: { passcode },
+      }
+    );
+  },
+
+  verifyAdminPasscode(passcode: string) {
+    return requestJson<{ verified: boolean; adminGrantToken: string }>(
+      '/api/auth/admin-passcode/verify',
+      {
+        method: 'POST',
+        body: { passcode },
+      }
+    );
+  },
+
+  register(payload: {
+    email: string;
+    fullName: string;
+    password: string;
+    role: UserRole;
+    adminGrantToken?: string;
+  }) {
     return requestJson<AuthSuccessPayload>('/api/auth/register', {
       method: 'POST',
       body: payload,

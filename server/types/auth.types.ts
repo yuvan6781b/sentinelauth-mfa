@@ -25,6 +25,8 @@ export type AuditEventType =
   | 'SESSIONS_REVOKED_ALL'
   | 'VAULT_PROFILE_UPDATED'
   | 'VAULT_GAME_SCORED'
+  | 'ADMIN_PASSCODE_CONFIGURED'
+  | 'ADMIN_PASSCODE_FAILED'
   | 'LOGOUT';
 
 export type AuditOutcome = 'success' | 'warning' | 'failure' | 'blocked';
@@ -106,6 +108,7 @@ export interface SandboxEmailRecord {
 export interface RuntimeSecuritySettings {
   maxFailedAttempts: number;
   lockoutDurationMinutes: number;
+  adminPasscodeHash?: string | null;
 }
 
 export interface AuthDatabase {

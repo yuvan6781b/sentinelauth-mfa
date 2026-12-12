@@ -2,6 +2,7 @@ package com.sentinelauth.handler;
 
 import com.google.gson.JsonObject;
 import com.sentinelauth.config.AppConfig;
+import com.sentinelauth.dao.AppSettingsDao;
 import com.sentinelauth.dao.AuditLogDao;
 import com.sentinelauth.dao.BackupCodeDao;
 import com.sentinelauth.dao.OtpChallengeDao;
@@ -40,19 +41,22 @@ public class AuthHandler implements HttpHandler {
     private final OtpChallengeDao otpDao;
     private final BackupCodeDao backupCodeDao;
     private final AuditLogDao auditLogDao;
+    private final AppSettingsDao appSettingsDao;
     private final EmailService emailService;
     private final AuthMiddleware authMiddleware;
+    private final byte[] adminGrantKey = TokenUtil.generateRandomKey();
 
     public AuthHandler(AppConfig config, UserDao userDao, SessionDao sessionDao,
                        OtpChallengeDao otpDao, BackupCodeDao backupCodeDao,
-                       AuditLogDao auditLogDao, EmailService emailService,
-                       AuthMiddleware authMiddleware) {
+                       AuditLogDao auditLogDao, AppSettingsDao appSettingsDao,
+                       EmailService emailService, AuthMiddleware authMiddleware) {
         this.config = config;
         this.userDao = userDao;
         this.sessionDao = sessionDao;
         this.otpDao = otpDao;
         this.backupCodeDao = backupCodeDao;
         this.auditLogDao = auditLogDao;
+        this.appSettingsDao = appSettingsDao;
         this.emailService = emailService;
         this.authMiddleware = authMiddleware;
     }
@@ -63,7 +67,13 @@ public class AuthHandler implements HttpHandler {
         String method = exchange.getRequestMethod().toUpperCase();
 
         try {
-            if ("/api/register".equals(path) && "POST".equals(method)) {
+            if ("/api/admin-passcode/status".equals(path) && "GET".equals(method)) {
+                handleAdminPasscodeStatus(exchange);
+            } else if ("/api/admin-passcode/setup".equals(path) && "POST".equals(method)) {
+                handleAdminPasscodeSetup(exchange);
+            } else if ("/api/admin-passcode/verify".equals(path) && "POST".equals(method)) {
+                handleAdminPasscodeVerify(exchange);
+            } else if ("/api/register".equals(path) && "POST".equals(method)) {
                 handleRegister(exchange);
             } else if ("/api/login".equals(path) && "POST".equals(method)) {
                 handleLogin(exchange);
@@ -88,12 +98,74 @@ public class AuthHandler implements HttpHandler {
         }
     }
 
+    private void handleAdminPasscodeStatus(HttpExchange exchange) throws IOException, SQLException {
+        boolean envConfigured = config.getAdminSignupPasscode() != null && !config.getAdminSignupPasscode().isBlank();
+        boolean configured = envConfigured || appSettingsDao.getAdminPasscodeHash().isPresent();
+        HttpUtil.sendJson(exchange, 200, Map.of("configured", configured));
+    }
+
+    private void handleAdminPasscodeSetup(HttpExchange exchange) throws IOException, SQLException {
+        if (config.getAdminSignupPasscode() != null && !config.getAdminSignupPasscode().isBlank()) {
+            HttpUtil.sendError(exchange, 409, "Admin passcode is already configured by the server.");
+            return;
+        }
+        JsonObject body = HttpUtil.readJsonObject(exchange);
+        String passcode = HttpUtil.getString(body, "passcode");
+        if (passcode == null || passcode.length() < 4 || passcode.length() > 128) {
+            HttpUtil.sendError(exchange, 400, "Admin passcode must be between 4 and 128 characters.");
+            return;
+        }
+        String hash = PasswordUtil.hashPassword(passcode, config.getBcryptCost());
+        if (!appSettingsDao.saveAdminPasscodeHashIfUnset(hash)) {
+            HttpUtil.sendError(exchange, 409, "Admin passcode is already configured.");
+            return;
+        }
+        auditLogDao.log(null, "ADMIN_PASSCODE_CONFIGURED", "SUCCESS", HttpUtil.getClientIp(exchange),
+                "Configured BCrypt hash for Admin signup passcode.");
+        String grantToken = TokenUtil.createAdminGrantToken(adminGrantKey, 10 * 60 * 1000L);
+        HttpUtil.sendJson(exchange, 201, Map.of(
+                "verified", true,
+                "configured", true,
+                "adminGrantToken", grantToken
+        ));
+    }
+
+    private void handleAdminPasscodeVerify(HttpExchange exchange) throws IOException, SQLException {
+        JsonObject body = HttpUtil.readJsonObject(exchange);
+        String passcode = HttpUtil.getString(body, "passcode");
+        if (passcode == null || passcode.isEmpty()) {
+            HttpUtil.sendError(exchange, 400, "Admin passcode is required.");
+            return;
+        }
+        String envPasscode = config.getAdminSignupPasscode();
+        boolean valid;
+        if (envPasscode != null && !envPasscode.isBlank()) {
+            valid = TokenUtil.constantTimeEquals(passcode, envPasscode);
+        } else {
+            Optional<String> hashOpt = appSettingsDao.getAdminPasscodeHash();
+            if (hashOpt.isEmpty()) {
+                HttpUtil.sendError(exchange, 400, "No admin passcode configured yet. Set one first.");
+                return;
+            }
+            valid = PasswordUtil.verifyPassword(passcode, hashOpt.get());
+        }
+        if (!valid) {
+            auditLogDao.log(null, "ADMIN_PASSCODE_FAILED", "BLOCKED", HttpUtil.getClientIp(exchange),
+                    "Rejected invalid Admin signup passcode attempt.");
+            HttpUtil.sendError(exchange, 401, "Incorrect admin passcode. Admin option remains locked.");
+            return;
+        }
+        String grantToken = TokenUtil.createAdminGrantToken(adminGrantKey, 10 * 60 * 1000L);
+        HttpUtil.sendJson(exchange, 200, Map.of("verified", true, "adminGrantToken", grantToken));
+    }
+
     private void handleRegister(HttpExchange exchange) throws IOException, SQLException {
         JsonObject body = HttpUtil.readJsonObject(exchange);
         String username = HttpUtil.getString(body, "username");
         String email = HttpUtil.getString(body, "email");
         String password = HttpUtil.getString(body, "password");
         String role = HttpUtil.getString(body, "role");
+        String adminGrantToken = HttpUtil.getString(body, "adminGrantToken");
 
         if (username == null || username.length() < 2 || username.length() > 64) {
             HttpUtil.sendError(exchange, 400, "Username must be between 2 and 64 characters.");
@@ -106,6 +178,11 @@ public class AuthHandler implements HttpHandler {
         if (!PasswordUtil.isStrongPassword(password)) {
             HttpUtil.sendError(exchange, 400,
                     "Password must be 8+ characters with uppercase, lowercase, digit, and symbol.");
+            return;
+        }
+        if ("ADMIN".equalsIgnoreCase(role) && !TokenUtil.verifyAdminGrantToken(adminGrantToken, adminGrantKey)) {
+            HttpUtil.sendError(exchange, 403,
+                    "Valid admin passcode verification is required to register an Admin account.");
             return;
         }
 

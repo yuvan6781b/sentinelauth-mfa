@@ -11,6 +11,9 @@ let emailOtpTimerId = null;
 let sessionPollTimerId = null;
 let revocationAlertShown = false;
 let emailOtpAutoSent = false;
+let adminRoleUnlocked = false;
+let adminGrantToken = null;
+let adminPasscodeConfigured = null;
 
 const REVOKED_MESSAGE = 'You have been signed out by the user';
 const $ = (id) => document.getElementById(id);
@@ -462,12 +465,28 @@ $('themeToggleBtn').addEventListener('click', () => {
   applyTheme(curr === 'cyber' ? 'gold' : 'cyber');
 });
 
+function resetAdminSignupRole() {
+  adminRoleUnlocked = false;
+  adminGrantToken = null;
+  $('regRole').value = 'USER';
+  $('regRoleUserBtn').classList.add('active');
+  $('regRoleAdminBtn').classList.remove('active', 'unlocked');
+  $('regRoleAdminBtn').classList.add('locked');
+  $('regRoleAdminBtn').textContent = 'Admin (Locked)';
+  $('adminPasscodeBox').classList.add('hidden');
+  $('adminUnlockNotice').classList.add('hidden');
+  $('adminPasscodeInput').value = '';
+  $('adminPasscodeConfirm').value = '';
+  hideAlert('adminPasscodeAlert');
+}
+
 $('tabLoginBtn').addEventListener('click', () => {
   $('tabLoginBtn').classList.add('active');
   $('tabRegisterBtn').classList.remove('active');
   $('loginForm').classList.remove('hidden');
   $('registerForm').classList.add('hidden');
   hideAlert('authAlert');
+  resetAdminSignupRole();
 });
 
 $('tabRegisterBtn').addEventListener('click', () => {
@@ -476,6 +495,97 @@ $('tabRegisterBtn').addEventListener('click', () => {
   $('registerForm').classList.remove('hidden');
   $('loginForm').classList.add('hidden');
   hideAlert('authAlert');
+  resetAdminSignupRole();
+});
+
+$('regRoleUserBtn').addEventListener('click', () => {
+  $('regRole').value = 'USER';
+  $('regRoleUserBtn').classList.add('active');
+  $('regRoleAdminBtn').classList.remove('active');
+  $('adminPasscodeBox').classList.add('hidden');
+  hideAlert('adminPasscodeAlert');
+});
+
+$('regRoleAdminBtn').addEventListener('click', async () => {
+  if (adminRoleUnlocked && adminGrantToken) {
+    $('regRole').value = 'ADMIN';
+    $('regRoleUserBtn').classList.remove('active');
+    $('regRoleAdminBtn').classList.add('active');
+    $('adminPasscodeBox').classList.add('hidden');
+    hideAlert('adminPasscodeAlert');
+    return;
+  }
+
+  hideAlert('adminPasscodeAlert');
+  $('adminUnlockNotice').classList.add('hidden');
+  $('adminPasscodeBox').classList.remove('hidden');
+  try {
+    const status = await apiFetch('/api/admin-passcode/status');
+    adminPasscodeConfigured = Boolean(status.configured);
+  } catch {
+    adminPasscodeConfigured = true;
+  }
+  if (!adminPasscodeConfigured) {
+    $('adminPasscodeHeading').textContent = 'Set First-Run Admin Passcode';
+    $('adminPasscodeHint').textContent = 'Choose any admin passcode (4+ characters) to protect and enable Admin registration.';
+    $('adminPasscodeConfirm').classList.remove('hidden');
+    $('verifyAdminPasscodeBtn').textContent = 'Save & Enable Admin';
+  } else {
+    $('adminPasscodeHeading').textContent = 'Enter Admin Passcode';
+    $('adminPasscodeHint').textContent = 'Enter the admin passcode to enable the Admin role option.';
+    $('adminPasscodeConfirm').classList.add('hidden');
+    $('verifyAdminPasscodeBtn').textContent = 'Unlock Admin Option';
+  }
+});
+
+$('cancelAdminPasscodeBtn').addEventListener('click', () => {
+  $('adminPasscodeBox').classList.add('hidden');
+  $('adminPasscodeInput').value = '';
+  $('adminPasscodeConfirm').value = '';
+  hideAlert('adminPasscodeAlert');
+});
+
+async function submitAdminPasscode() {
+  hideAlert('adminPasscodeAlert');
+  const passcode = $('adminPasscodeInput').value.trim();
+  if (!passcode) {
+    showAlert('adminPasscodeAlert', 'Please enter the admin passcode.');
+    return;
+  }
+  if (adminPasscodeConfigured === false) {
+    if (passcode.length < 4) {
+      showAlert('adminPasscodeAlert', 'Admin passcode must be at least 4 characters.');
+      return;
+    }
+    if (passcode !== $('adminPasscodeConfirm').value.trim()) {
+      showAlert('adminPasscodeAlert', 'Admin passcodes do not match.');
+      return;
+    }
+  }
+  try {
+    const endpoint = adminPasscodeConfigured === false ? '/api/admin-passcode/setup' : '/api/admin-passcode/verify';
+    const res = await apiFetch(endpoint, { method: 'POST', body: { passcode } });
+    adminGrantToken = res.adminGrantToken;
+    adminRoleUnlocked = true;
+    adminPasscodeConfigured = true;
+    $('adminPasscodeBox').classList.add('hidden');
+    $('adminPasscodeInput').value = '';
+    $('adminPasscodeConfirm').value = '';
+    $('regRoleAdminBtn').classList.remove('locked');
+    $('regRoleAdminBtn').classList.add('unlocked');
+    $('regRoleAdminBtn').textContent = 'Admin (Enabled)';
+    $('adminUnlockNotice').classList.remove('hidden');
+  } catch (err) {
+    showAlert('adminPasscodeAlert', err.message);
+  }
+}
+
+$('verifyAdminPasscodeBtn').addEventListener('click', () => void submitAdminPasscode());
+$('adminPasscodeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    void submitAdminPasscode();
+  }
 });
 
 $('regPassword').addEventListener('input', (e) => {
@@ -497,6 +607,11 @@ $('regPassword').addEventListener('input', (e) => {
 $('registerForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   hideAlert('authAlert');
+  const selectedRole = $('regRole').value;
+  if (selectedRole === 'ADMIN' && (!adminRoleUnlocked || !adminGrantToken)) {
+    showAlert('authAlert', 'Please unlock the Admin option with the admin passcode first.');
+    return;
+  }
   try {
     const res = await apiFetch('/api/register', {
       method: 'POST',
@@ -504,10 +619,12 @@ $('registerForm').addEventListener('submit', async (e) => {
         username: $('regUsername').value,
         email: $('regEmail').value,
         password: $('regPassword').value,
-        role: $('regRole').value,
+        role: selectedRole,
+        adminGrantToken: selectedRole === 'ADMIN' ? adminGrantToken : undefined,
       },
     });
     authToken = res.token;
+    resetAdminSignupRole();
     enterConsole(res.user);
     if (Array.isArray(res.backupCodes)) {
       latestBackupCodes = res.backupCodes;

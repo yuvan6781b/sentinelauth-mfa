@@ -670,3 +670,45 @@ button {
   font-weight: 700;
   color: var(--accent-cyan);
 }
+
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.role-btn {
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.role-btn.active {
+  background: var(--accent-primary);
+  color: var(--accent-primary-text);
+  border-color: var(--accent-cyan);
+}
+
+.role-btn.locked {
+  color: var(--text-muted);
+}
+
+.role-btn.unlocked:not(.active) {
+  border-color: #10b981;
+  color: #10b981;
+}
+
+.passcode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  border: 1px solid var(--accent-secondary);
+  border-radius: 12px;
+  padding: 0.85rem;
+  background: var(--bg-input);
+  margin-top: 0.25rem;
+}

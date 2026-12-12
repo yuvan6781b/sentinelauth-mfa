@@ -250,7 +250,10 @@ router.post('/password', async (req: AuthenticatedRequest, res) => {
 router.get('/policy', async (_req, res) => {
   const db = await readDatabase();
   res.json({
-    settings: db.settings,
+    settings: {
+      maxFailedAttempts: db.settings.maxFailedAttempts,
+      lockoutDurationMinutes: db.settings.lockoutDurationMinutes,
+    },
     policy: {
       passwordHashing: `scrypt (N=${SECURITY_POLICY.scrypt.N}, r=${SECURITY_POLICY.scrypt.r}, p=${SECURITY_POLICY.scrypt.p}, ${SECURITY_POLICY.scrypt.keyLen}-byte key)`,
       totpStandard: `RFC 6238 (${SECURITY_POLICY.totp.algorithm}, ${SECURITY_POLICY.totp.digits} digits, ${SECURITY_POLICY.totp.periodSeconds}s step, ±${SECURITY_POLICY.totp.driftWindow} drift, replay-protected)`,
@@ -303,7 +306,10 @@ router.post('/settings', async (req: AuthenticatedRequest, res) => {
       userAgent,
     });
 
-    return db.settings;
+    return {
+      maxFailedAttempts: db.settings.maxFailedAttempts,
+      lockoutDurationMinutes: db.settings.lockoutDurationMinutes,
+    };
   });
 
   res.json({ settings });

@@ -64,13 +64,30 @@
             <span>Email address</span>
             <input type="email" id="regEmail" required autocomplete="email" placeholder="alex@enterprise.io" />
           </label>
-          <label class="field">
-            <span>Role</span>
-            <select id="regRole">
-              <option value="USER">User</option>
-              <option value="ADMIN">Admin</option>
-            </select>
-          </label>
+          <div class="field">
+            <span>Account role</span>
+            <input type="hidden" id="regRole" value="USER" />
+            <div class="role-grid">
+              <button type="button" id="regRoleUserBtn" class="role-btn active">User</button>
+              <button type="button" id="regRoleAdminBtn" class="role-btn locked">Admin (Locked)</button>
+            </div>
+            <div id="adminUnlockNotice" class="alert success hidden" role="status">
+              Admin option enabled. Click Admin above to select it.
+            </div>
+            <div id="adminPasscodeBox" class="passcode-box hidden">
+              <div id="adminPasscodeHeading" class="label-strong">Enter Admin Passcode</div>
+              <div id="adminPasscodeHint" class="muted-xs">
+                Enter the admin passcode to enable the Admin role option.
+              </div>
+              <div id="adminPasscodeAlert" class="alert hidden" role="alert"></div>
+              <input type="password" id="adminPasscodeInput" placeholder="Enter admin passcode" autocomplete="off" />
+              <input type="password" id="adminPasscodeConfirm" class="hidden" placeholder="Confirm admin passcode" autocomplete="off" />
+              <div class="row-gap">
+                <button type="button" id="verifyAdminPasscodeBtn" class="btn-primary-sm">Unlock Admin Option</button>
+                <button type="button" id="cancelAdminPasscodeBtn" class="btn-secondary">Cancel</button>
+              </div>
+            </div>
+          </div>
           <label class="field">
             <span>Password (8+ chars, upper, lower, number, symbol)</span>
             <input type="password" id="regPassword" required autocomplete="new-password" placeholder="Minimum 8 characters" />

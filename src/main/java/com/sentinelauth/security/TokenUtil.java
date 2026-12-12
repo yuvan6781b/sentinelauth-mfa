@@ -1,6 +1,9 @@
 package com.sentinelauth.security;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -64,6 +67,67 @@ public final class TokenUtil {
                 actualHex.getBytes(StandardCharsets.UTF_8),
                 expectedHex.getBytes(StandardCharsets.UTF_8)
         );
+    }
+
+    public static boolean constantTimeEquals(String a, String b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                sha256Hex(a).getBytes(StandardCharsets.UTF_8),
+                sha256Hex(b).getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    public static byte[] generateRandomKey() {
+        byte[] key = new byte[32];
+        RANDOM.nextBytes(key);
+        return key;
+    }
+
+    public static String createAdminGrantToken(byte[] hmacKey, long ttlMs) {
+        long exp = System.currentTimeMillis() + ttlMs;
+        byte[] nonceBytes = new byte[12];
+        RANDOM.nextBytes(nonceBytes);
+        String payload = "admin_signup." + exp + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(nonceBytes);
+        String sig = hmacSha256Url(payload, hmacKey);
+        return payload + "." + sig;
+    }
+
+    public static boolean verifyAdminGrantToken(String token, byte[] hmacKey) {
+        if (token == null || token.isBlank()) {
+            return false;
+        }
+        String[] parts = token.split("\\.");
+        if (parts.length != 4 || !"admin_signup".equals(parts[0])) {
+            return false;
+        }
+        long exp;
+        try {
+            exp = Long.parseLong(parts[1]);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (exp <= System.currentTimeMillis()) {
+            return false;
+        }
+        String payload = parts[0] + "." + parts[1] + "." + parts[2];
+        String expectedSig = hmacSha256Url(payload, hmacKey);
+        return MessageDigest.isEqual(
+                parts[3].getBytes(StandardCharsets.UTF_8),
+                expectedSig.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    private static String hmacSha256Url(String data, byte[] key) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            byte[] out = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(out);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 unavailable", e);
+        }
     }
 
     private static String sha256Hex(String input) {
