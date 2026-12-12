@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en" data-theme="cyber">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>SentinelAuth — Enterprise MFA &amp; Security Console</title>
+  <meta name="theme-color" content="#090A0F" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SentinelAuth" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#top" class="brand">SentinelAuth</a>
+      <div class="topbar-actions">
+        <button type="button" id="themeToggleBtn" class="btn-secondary">Royal Gold</button>
+        <button type="button" id="logoutBtn" class="btn-secondary hidden">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Unauthenticated Auth Portal -->
+  <main id="authView" class="container auth-grid">
+    <section class="card">
+      <div id="primaryAuthPanel">
+        <div class="segmented" role="tablist">
+          <button type="button" id="tabLoginBtn" class="seg-btn active">Sign In</button>
+          <button type="button" id="tabRegisterBtn" class="seg-btn">Sign Up</button>
+        </div>
+
+        <h1 id="authHeading" class="title">Authenticate to SentinelAuth</h1>
+        <p id="authSubheading" class="subtitle">
+          Verify credentials against MySQL (BCrypt), then complete second-factor authentication.
+        </p>
+
+        <div id="authAlert" class="alert hidden" role="alert"></div>
+
+        <!-- Login Form -->
+        <form id="loginForm" class="stack">
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="loginEmail" required autocomplete="email" placeholder="alex@enterprise.io" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="loginPassword" required autocomplete="current-password" placeholder="Enter your password" />
+          </label>
+          <button type="submit" id="loginSubmitBtn" class="btn-primary">Continue to Sign In</button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="registerForm" class="stack hidden">
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="regUsername" required minlength="2" maxlength="64" placeholder="alex.rivera" />
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="regEmail" required autocomplete="email" placeholder="alex@enterprise.io" />
+          </label>
+          <label class="field">
+            <span>Role</span>
+            <select id="regRole">
+              <option value="USER">User</option>
+              <option value="ADMIN">Admin</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Password (8+ chars, upper, lower, number, symbol)</span>
+            <input type="password" id="regPassword" required autocomplete="new-password" placeholder="Minimum 8 characters" />
+          </label>
+          <div class="strength-box">
+            <div class="strength-header">
+              <span>Password strength</span>
+              <span id="strengthScore" class="mono">0/5 checks</span>
+            </div>
+            <div class="strength-bars" id="strengthBars">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+          <button type="submit" id="regSubmitBtn" class="btn-primary">Create Protected Account</button>
+        </form>
+      </div>
+
+      <!-- Stage 2 MFA Challenge -->
+      <div id="mfaChallengePanel" class="hidden">
+        <button type="button" id="cancelMfaBtn" class="link-btn">← Back to Sign In</button>
+        <h1 class="title">Multifactor Verification</h1>
+        <p id="mfaMaskedEmail" class="subtitle"></p>
+
+        <div id="mfaMethodTabs" class="segmented"></div>
+        <div id="mfaAlert" class="alert hidden" role="alert"></div>
+
+        <form id="mfaVerifyForm" class="stack">
+          <div id="mfaTotpBox" class="stack hidden">
+            <div class="row-between">
+              <span class="label-strong">Enter 6-digit Authenticator Code</span>
+              <span id="challengeTotpTimer" class="mono badge-accent">30s</span>
+            </div>
+            <div id="mfaOtpDigits" class="otp-grid"></div>
+          </div>
+
+          <div id="mfaEmailBox" class="stack hidden">
+            <div class="row-between">
+              <div>
+                <div class="label-strong">Email One-Time Passcode</div>
+                <div id="emailOtpTimerText" class="muted-xs">Expires in 3 minutes</div>
+              </div>
+              <button type="button" id="sendEmailOtpBtn" class="btn-secondary">Send Code</button>
+            </div>
+            <div id="mfaEmailDigits" class="otp-grid"></div>
+            <div id="sandboxInboxBox" class="inbox-box hidden">
+              <div class="label-strong">Console / Local Mail Fallback</div>
+              <div id="sandboxInboxList" class="stack-sm"></div>
+            </div>
+          </div>
+
+          <div id="mfaBackupBox" class="stack hidden">
+            <label class="field">
+              <span>8-Character Emergency Backup Code</span>
+              <input type="text" id="mfaBackupInput" placeholder="ABCD-EFGH" class="mono" />
+            </label>
+          </div>
+
+          <button type="submit" class="btn-primary">Verify &amp; Complete Sign In</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="architecture">
+      <h2 class="hero-title">Layered Enterprise Authentication</h2>
+      <p class="subtitle">
+        Powered by Java 17 HttpServer, MySQL 8 JDBC PreparedStatements, jBCrypt password hashing,
+        RFC 6238 TOTP, and multi-device session revocation.
+      </p>
+      <div class="spec-list">
+        <div class="spec-item">
+          <div class="row-between">
+            <strong>01. BCrypt Credential Hashing</strong>
+            <span class="mono muted-xs">Cost 12</span>
+          </div>
+          <p>Salted BCrypt password verification with 15-minute lockout after 5 failed logins.</p>
+        </div>
+        <div class="spec-item">
+          <div class="row-between">
+            <strong>02. RFC 6238 TOTP &amp; Replay Guard</strong>
+            <span class="mono muted-xs">30s window</span>
+          </div>
+          <p>Scannable QR enrollment for iOS &amp; Android authenticators with single-use step tracking.</p>
+        </div>
+        <div class="spec-item">
+          <div class="row-between">
+            <strong>03. Email OTP &amp; Backup Codes</strong>
+            <span class="mono muted-xs">3m TTL · 8 codes</span>
+          </div>
+          <p>Jakarta Mail SMTP delivery with console fallback plus 8 single-use hashed recovery codes.</p>
+        </div>
+        <div class="spec-item">
+          <div class="row-between">
+            <strong>04. Multi-Device Sessions &amp; Admin Console</strong>
+            <span class="mono muted-xs">0.0.0.0:8080</span>
+          </div>
+          <p>Inspect and revoke active phone/desktop sessions and audit security events in real time.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Authenticated Security Console -->
+  <div id="consoleView" class="console-shell hidden">
+    <aside class="sidebar">
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item active" data-tab="mfa">MFA &amp; Factors</button>
+        <button type="button" class="nav-item" data-tab="sessions">Active Sessions</button>
+        <button type="button" class="nav-item" data-tab="audit">Audit Trail</button>
+        <button type="button" class="nav-item" data-tab="policy">Password &amp; Admin</button>
+      </nav>
+      <div class="sidebar-user">
+        <div id="sidebarUsername" class="label-strong"></div>
+        <div id="sidebarEmail" class="muted-xs"></div>
+      </div>
+    </aside>
+
+    <main class="console-main">
+      <div id="consoleAlert" class="alert hidden"></div>
+
+      <!-- Tab 1: MFA & Factors -->
+      <section id="tabMfa" class="tab-panel stack">
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <span class="muted-xs">Protection Status</span>
+            <strong id="statProtection">-</strong>
+          </div>
+          <div class="metric-card">
+            <span class="muted-xs">Enrolled Factors</span>
+            <strong id="statFactors" class="mono">0/2</strong>
+          </div>
+          <div class="metric-card">
+            <span class="muted-xs">Backup Codes</span>
+            <strong id="statBackups" class="mono">0</strong>
+          </div>
+          <div class="metric-card">
+            <span class="muted-xs">Role</span>
+            <strong id="statRole">-</strong>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div class="row-between">
+            <div>
+              <h3>Authenticator App (RFC 6238 TOTP)</h3>
+              <p class="muted-xs">Scan QR code with Google Authenticator, Apple Passwords, or Authy.</p>
+            </div>
+            <button type="button" id="setupTotpBtn" class="btn-primary-sm">Set Up TOTP</button>
+            <button type="button" id="showDisableTotpBtn" class="btn-secondary hidden">Disable TOTP</button>
+          </div>
+
+          <div id="totpWizard" class="totp-wizard hidden">
+            <div class="qr-wrap" id="qrSvgWrap"></div>
+            <div class="stack flex-1">
+              <div class="field">
+                <span>Manual Base32 Key</span>
+                <code id="totpSecretText" class="code-box"></code>
+              </div>
+              <div class="row-between">
+                <span class="muted-xs">Live RFC 6238 Browser Helper</span>
+                <button type="button" id="fillSimTotpBtn" class="btn-secondary mono">------</button>
+              </div>
+              <form id="enableTotpForm" class="stack-sm">
+                <div id="enrollOtpDigits" class="otp-grid"></div>
+                <button type="submit" class="btn-primary">Verify &amp; Activate TOTP</button>
+              </form>
+            </div>
+          </div>
+
+          <form id="disableTotpForm" class="stack-sm hidden">
+            <input type="password" id="disableTotpPass" placeholder="Current password" required />
+            <input type="text" id="disableTotpCode" placeholder="Current 6-digit TOTP or backup code" required />
+            <button type="submit" class="btn-danger">Confirm Disable TOTP</button>
+          </form>
+        </div>
+
+        <div class="card stack">
+          <div class="row-between">
+            <div>
+              <h3>Email One-Time Passcode</h3>
+              <p class="muted-xs">Send a 3-minute 6-digit verification code on sign-in.</p>
+            </div>
+            <button type="button" id="toggleEmailBtn" class="btn-secondary">Enable Email OTP</button>
+          </div>
+          <form id="emailToggleForm" class="row-gap hidden">
+            <input type="password" id="emailTogglePass" placeholder="Confirm current password" required />
+            <button type="submit" class="btn-primary-sm">Confirm</button>
+          </form>
+        </div>
+
+        <div class="card stack">
+          <div class="row-between">
+            <div>
+              <h3>Emergency Recovery Backup Codes</h3>
+              <p class="muted-xs">Single-use 8-character recovery codes hashed with salted SHA-256.</p>
+            </div>
+            <button type="button" id="showRegenBtn" class="btn-secondary">Regenerate Codes</button>
+          </div>
+          <form id="regenForm" class="row-gap hidden">
+            <input type="password" id="regenPass" placeholder="Confirm current password" required />
+            <button type="submit" class="btn-primary-sm">Generate 8 Codes</button>
+          </form>
+          <div id="revealedCodesBox" class="hidden stack-sm">
+            <div id="revealedCodesGrid" class="codes-grid"></div>
+            <div class="row-gap">
+              <button type="button" id="copyCodesBtn" class="btn-secondary">Copy All</button>
+              <button type="button" id="downloadCodesBtn" class="btn-primary-sm">Download .txt</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Active Sessions -->
+      <section id="tabSessions" class="tab-panel hidden stack">
+        <div class="row-between">
+          <div>
+            <h2>Active Device Sessions</h2>
+            <p class="muted-xs">Manage iPhone, Android, and desktop logins stored in user_sessions.</p>
+          </div>
+          <div class="row-gap">
+            <button type="button" id="refreshSessionsBtn" class="btn-secondary">Refresh</button>
+            <button type="button" id="revokeOthersBtn" class="btn-danger">Revoke Others</button>
+          </div>
+        </div>
+        <div id="sessionsList" class="stack-sm"></div>
+      </section>
+
+      <!-- Tab 3: Audit Trail -->
+      <section id="tabAudit" class="tab-panel hidden stack">
+        <div class="row-between">
+          <div>
+            <h2>Security Audit Trail</h2>
+            <p class="muted-xs">Chronological events recorded in audit_logs.</p>
+          </div>
+          <button type="button" id="refreshAuditBtn" class="btn-secondary">Refresh</button>
+        </div>
+        <div class="row-between wrap">
+          <input type="search" id="auditSearchInput" placeholder="Search action, email, IP..." />
+          <div class="segmented-sm" id="auditFilterTabs">
+            <button type="button" class="seg-btn active" data-status="ALL">All</button>
+            <button type="button" class="seg-btn" data-status="SUCCESS">SUCCESS</button>
+            <button type="button" class="seg-btn" data-status="FAILED">FAILED</button>
+            <button type="button" class="seg-btn" data-status="BLOCKED">BLOCKED</button>
+          </div>
+        </div>
+        <div id="auditLogsList" class="stack-sm"></div>
+      </section>
+
+      <!-- Tab 4: Password Policy & Admin Controls -->
+      <section id="tabPolicy" class="tab-panel hidden stack">
+        <div class="card stack">
+          <h3>Rotate Password</h3>
+          <form id="changePasswordForm" class="stack-sm">
+            <input type="password" id="currPassInput" placeholder="Current password" required />
+            <input type="password" id="newPassInput" placeholder="New password (8+ chars, mixed)" required />
+            <label class="checkbox-row">
+              <input type="checkbox" id="revokeOthersOnPass" checked />
+              <span>Revoke all other device sessions</span>
+            </label>
+            <button type="submit" class="btn-primary">Update Password (BCrypt)</button>
+          </form>
+        </div>
+
+        <div id="adminUsersCard" class="card stack hidden">
+          <div class="row-between">
+            <div>
+              <h3>Admin Account Lockout Controls</h3>
+              <p class="muted-xs">Unlock accounts locked after failed login attempts.</p>
+            </div>
+            <button type="button" id="refreshAdminUsersBtn" class="btn-secondary">Refresh</button>
+          </div>
+          <div id="adminUsersList" class="stack-sm"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Sticky Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Mobile Navigation">
+      <button type="button" class="bottom-btn active" data-tab="mfa">MFA</button>
+      <button type="button" class="bottom-btn" data-tab="sessions">Sessions</button>
+      <button type="button" class="bottom-btn" data-tab="audit">Audit</button>
+      <button type="button" class="bottom-btn" data-tab="policy">Policy</button>
+    </nav>
+  </div>
+
+  <!-- Post-Registration Backup Codes Modal -->
+  <div id="regCodesModal" class="modal hidden">
+    <div class="modal-card stack">
+      <h2>Save Emergency Backup Codes</h2>
+      <p class="muted-xs">Store these 8 single-use codes offline. They are shown only once.</p>
+      <div id="regCodesGrid" class="codes-grid"></div>
+      <div class="row-between">
+        <button type="button" id="copyRegCodesBtn" class="btn-secondary">Copy All</button>
+        <button type="button" id="closeRegCodesBtn" class="btn-primary-sm">Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

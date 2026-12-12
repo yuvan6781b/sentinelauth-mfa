@@ -1,0 +1,728 @@
+// SentinelAuth Static Frontend Client (Java HttpServer + MySQL 8 Backend)
+// Bearer session token is kept strictly in memory (never stored in localStorage/sessionStorage).
+let authToken = null;
+let currentUser = null;
+let pendingMfaMethods = [];
+let selectedMfaMethod = 'totp';
+let latestBackupCodes = [];
+let currentTotpSecret = null;
+let auditStatusFilter = 'ALL';
+let emailOtpTimerId = null;
+
+const $ = (id) => document.getElementById(id);
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', theme === 'cyber' ? '#090A0F' : '#FFFFFF');
+  }
+  $('themeToggleBtn').textContent = theme === 'cyber' ? 'Royal Gold' : 'Cyber Midnight';
+  try {
+    window.localStorage.setItem('sentinelauth_theme', theme);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function apiFetch(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  const res = await fetch(path, {
+    method: options.method || 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && currentUser) {
+      authToken = null;
+      currentUser = null;
+      $('consoleView').classList.add('hidden');
+      $('logoutBtn').classList.add('hidden');
+      $('authView').classList.remove('hidden');
+      showAlert('authAlert', data.error || 'Session expired or revoked.');
+    }
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function showAlert(id, message, isSuccess = false) {
+  const el = $(id);
+  el.textContent = message;
+  el.classList.remove('hidden', 'success');
+  if (isSuccess) el.classList.add('success');
+}
+
+function hideAlert(id) {
+  $(id).classList.add('hidden');
+}
+
+function createOtpInputs(containerId) {
+  const container = $(containerId);
+  container.replaceChildren();
+  const inputs = [];
+  for (let i = 0; i < 6; i++) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.maxLength = 1;
+    input.className = 'otp-box';
+    input.setAttribute('aria-label', `Digit ${i + 1}`);
+    input.addEventListener('input', () => {
+      input.value = input.value.replace(/\D/g, '').slice(-1);
+      if (input.value && i < 5) inputs[i + 1].focus();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !input.value && i > 0) {
+        inputs[i - 1].focus();
+      }
+    });
+    container.appendChild(input);
+    inputs.push(input);
+  }
+  return {
+    getValue: () => inputs.map((x) => x.value).join(''),
+    setValue: (val) => {
+      const clean = String(val || '').replace(/\D/g, '').slice(0, 6);
+      inputs.forEach((inp, idx) => {
+        inp.value = clean[idx] || '';
+      });
+    },
+  };
+}
+
+const mfaTotpOtp = createOtpInputs('mfaOtpDigits');
+const mfaEmailOtp = createOtpInputs('mfaEmailDigits');
+const enrollTotpOtp = createOtpInputs('enrollOtpDigits');
+
+function renderQrSvg(qrRows) {
+  const wrap = $('qrSvgWrap');
+  wrap.replaceChildren();
+  if (!Array.isArray(qrRows) || qrRows.length === 0) return;
+
+  const size = qrRows.length;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('width', '176');
+  svg.setAttribute('height', '176');
+  svg.setAttribute('viewBox', `0 0 ${size + 4} ${size + 4}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+
+  const bg = document.createElementNS(svgNS, 'rect');
+  bg.setAttribute('width', String(size + 4));
+  bg.setAttribute('height', String(size + 4));
+  bg.setAttribute('fill', '#FFFFFF');
+  svg.appendChild(bg);
+
+  for (let y = 0; y < size; y++) {
+    const row = qrRows[y];
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] === '1') {
+        const rect = document.createElementNS(svgNS, 'rect');
+        rect.setAttribute('x', String(x + 2));
+        rect.setAttribute('y', String(y + 2));
+        rect.setAttribute('width', '1');
+        rect.setAttribute('height', '1');
+        rect.setAttribute('fill', '#0F172A');
+        svg.appendChild(rect);
+      }
+    }
+  }
+  wrap.appendChild(svg);
+}
+
+async function computeWebCryptoTotp(base32Secret) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const cleaned = base32Secret.toUpperCase().replace(/=+$/, '').replace(/\s+/g, '');
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (const ch of cleaned) {
+    const idx = alphabet.indexOf(ch);
+    if (idx < 0) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  const step = Math.floor(Date.now() / 1000 / 30);
+  const counter = new ArrayBuffer(8);
+  const view = new DataView(counter);
+  view.setUint32(0, Math.floor(step / 0x100000000), false);
+  view.setUint32(4, step >>> 0, false);
+
+  const key = await window.crypto.subtle.importKey(
+    'raw',
+    new Uint8Array(out),
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign']
+  );
+  const sig = new Uint8Array(await window.crypto.subtle.sign('HMAC', key, counter));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const binary =
+    ((sig[offset] & 0x7f) << 24) |
+    ((sig[offset + 1] & 0xff) << 16) |
+    ((sig[offset + 2] & 0xff) << 8) |
+    (sig[offset + 3] & 0xff);
+  return String(binary % 1000000).padStart(6, '0');
+}
+
+function enterConsole(user) {
+  currentUser = user;
+  if (emailOtpTimerId) {
+    window.clearInterval(emailOtpTimerId);
+    emailOtpTimerId = null;
+  }
+  mfaTotpOtp.setValue('');
+  mfaEmailOtp.setValue('');
+  enrollTotpOtp.setValue('');
+  $('authView').classList.add('hidden');
+  $('consoleView').classList.remove('hidden');
+  $('logoutBtn').classList.remove('hidden');
+
+  $('sidebarUsername').textContent = user.username;
+  $('sidebarEmail').textContent = user.email;
+  renderMfaStatus(user);
+  switchConsoleTab('mfa');
+}
+
+function renderMfaStatus(user) {
+  const mfa = user.mfa;
+  const count = (mfa.totpEnabled ? 1 : 0) + (mfa.emailOtpEnabled ? 1 : 0);
+  $('statProtection').textContent = mfa.mfaConfigured ? 'Protected' : 'Password Only';
+  $('statFactors').textContent = `${count}/2`;
+  $('statBackups').textContent = String(mfa.backupCodesRemaining);
+  $('statRole').textContent = user.role;
+
+  $('setupTotpBtn').classList.toggle('hidden', mfa.totpEnabled);
+  $('showDisableTotpBtn').classList.toggle('hidden', !mfa.totpEnabled);
+  $('toggleEmailBtn').textContent = mfa.emailOtpEnabled ? 'Disable Email OTP' : 'Enable Email OTP';
+  $('adminUsersCard').classList.toggle('hidden', user.role !== 'ADMIN');
+}
+
+function switchConsoleTab(tab) {
+  const panels = { mfa: 'tabMfa', sessions: 'tabSessions', audit: 'tabAudit', policy: 'tabPolicy' };
+  Object.entries(panels).forEach(([k, id]) => {
+    $(id).classList.toggle('hidden', k !== tab);
+  });
+  document.querySelectorAll('.nav-item, .bottom-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
+  });
+  hideAlert('consoleAlert');
+
+  if (tab === 'sessions') void loadSessions();
+  if (tab === 'audit') void loadAuditLogs();
+  if (tab === 'policy' && currentUser?.role === 'ADMIN') void loadAdminUsers();
+}
+
+async function loadSessions() {
+  const list = $('sessionsList');
+  list.replaceChildren();
+  try {
+    const res = await apiFetch('/api/user/sessions');
+    res.sessions.forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+
+      const info = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'label-strong';
+      title.textContent = s.deviceLabel + (s.isCurrent ? ' (Current Device)' : '');
+
+      const meta = document.createElement('div');
+      meta.className = 'muted-xs mono';
+      meta.textContent = `${s.ipAddress} · ${s.isMfaVerified ? 'MFA Verified' : 'Factor 1'} · ${new Date(s.createdAt).toLocaleString()}`;
+      info.append(title, meta);
+      row.appendChild(info);
+
+      if (!s.isCurrent) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-danger';
+        btn.textContent = 'Revoke Session';
+        btn.addEventListener('click', async () => {
+          try {
+            await apiFetch('/api/user/sessions/revoke', {
+              method: 'POST',
+              body: { sessionToken: s.sessionToken },
+            });
+            await loadSessions();
+            showAlert('consoleAlert', 'Device session revoked.', true);
+          } catch (err) {
+            showAlert('consoleAlert', err.message);
+          }
+        });
+        row.appendChild(btn);
+      }
+      list.appendChild(row);
+    });
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+}
+
+async function loadAuditLogs() {
+  const list = $('auditLogsList');
+  list.replaceChildren();
+  try {
+    const path = currentUser?.role === 'ADMIN' ? '/api/admin/logs' : '/api/user/logs';
+    const res = await apiFetch(path);
+    const q = $('auditSearchInput').value.trim().toLowerCase();
+
+    res.logs
+      .filter((l) => (auditStatusFilter === 'ALL' ? true : l.status === auditStatusFilter))
+      .filter((l) =>
+        !q
+          ? true
+          : l.action.toLowerCase().includes(q) ||
+            l.email.toLowerCase().includes(q) ||
+            l.details.toLowerCase().includes(q) ||
+            l.ipAddress.toLowerCase().includes(q)
+      )
+      .forEach((l) => {
+        const row = document.createElement('div');
+        row.className = 'list-row';
+
+        const left = document.createElement('div');
+        const head = document.createElement('div');
+        head.className = 'row-gap';
+
+        const action = document.createElement('span');
+        action.className = 'mono label-strong';
+        action.textContent = l.action;
+
+        const pill = document.createElement('span');
+        pill.className = `status-pill status-${l.status}`;
+        pill.textContent = l.status;
+
+        head.append(action, pill);
+        const detail = document.createElement('div');
+        detail.className = 'muted-xs';
+        detail.textContent = `${l.email} · ${l.ipAddress} · ${l.details}`;
+        left.append(head, detail);
+
+        const time = document.createElement('span');
+        time.className = 'mono muted-xs';
+        time.textContent = new Date(l.createdAt).toLocaleString();
+
+        row.append(left, time);
+        list.appendChild(row);
+      });
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+}
+
+async function loadAdminUsers() {
+  const list = $('adminUsersList');
+  list.replaceChildren();
+  try {
+    const res = await apiFetch('/api/admin/users');
+    res.users.forEach((u) => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+
+      const info = document.createElement('div');
+      const name = document.createElement('div');
+      name.className = 'label-strong';
+      name.textContent = `${u.username} (${u.role})`;
+      const meta = document.createElement('div');
+      meta.className = 'muted-xs mono';
+      meta.textContent = `${u.email} · ${u.failedAttempts} failed attempt(s) · ${u.lockedUntil ? 'LOCKED' : 'ACTIVE'}`;
+      info.append(name, meta);
+      row.appendChild(info);
+
+      if (u.lockedUntil) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-primary-sm';
+        btn.textContent = 'Unlock Account';
+        btn.addEventListener('click', async () => {
+          await apiFetch('/api/admin/unlock', { method: 'POST', body: { userId: u.id } });
+          await loadAdminUsers();
+          showAlert('consoleAlert', `Unlocked ${u.email}.`, true);
+        });
+        row.appendChild(btn);
+      }
+      list.appendChild(row);
+    });
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+}
+
+function renderMfaMethodTabs(methods) {
+  const tabs = $('mfaMethodTabs');
+  tabs.replaceChildren();
+  const labels = { totp: 'Authenticator', email_otp: 'Email OTP', backup_code: 'Backup Code' };
+  methods.forEach((m) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `seg-btn ${m === selectedMfaMethod ? 'active' : ''}`;
+    btn.textContent = labels[m] || m;
+    btn.addEventListener('click', () => {
+      selectedMfaMethod = m;
+      renderMfaMethodTabs(methods);
+      $('mfaTotpBox').classList.toggle('hidden', m !== 'totp');
+      $('mfaEmailBox').classList.toggle('hidden', m !== 'email_otp');
+      $('mfaBackupBox').classList.toggle('hidden', m !== 'backup_code');
+    });
+    tabs.appendChild(btn);
+  });
+  $('mfaTotpBox').classList.toggle('hidden', selectedMfaMethod !== 'totp');
+  $('mfaEmailBox').classList.toggle('hidden', selectedMfaMethod !== 'email_otp');
+  $('mfaBackupBox').classList.toggle('hidden', selectedMfaMethod !== 'backup_code');
+}
+
+// Event Listeners
+$('themeToggleBtn').addEventListener('click', () => {
+  const curr = document.documentElement.getAttribute('data-theme');
+  applyTheme(curr === 'cyber' ? 'gold' : 'cyber');
+});
+
+$('tabLoginBtn').addEventListener('click', () => {
+  $('tabLoginBtn').classList.add('active');
+  $('tabRegisterBtn').classList.remove('active');
+  $('loginForm').classList.remove('hidden');
+  $('registerForm').classList.add('hidden');
+  hideAlert('authAlert');
+});
+
+$('tabRegisterBtn').addEventListener('click', () => {
+  $('tabRegisterBtn').classList.add('active');
+  $('tabLoginBtn').classList.remove('active');
+  $('registerForm').classList.remove('hidden');
+  $('loginForm').classList.add('hidden');
+  hideAlert('authAlert');
+});
+
+$('regPassword').addEventListener('input', (e) => {
+  const pw = e.target.value;
+  const checks = [
+    pw.length >= 8,
+    /[A-Z]/.test(pw),
+    /[a-z]/.test(pw),
+    /\d/.test(pw),
+    /[^A-Za-z0-9]/.test(pw),
+  ];
+  const score = checks.filter(Boolean).length;
+  $('strengthScore').textContent = `${score}/5 checks`;
+  Array.from($('strengthBars').children).forEach((bar, idx) => {
+    bar.classList.toggle('on', idx < score);
+  });
+});
+
+$('registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  hideAlert('authAlert');
+  try {
+    const res = await apiFetch('/api/register', {
+      method: 'POST',
+      body: {
+        username: $('regUsername').value,
+        email: $('regEmail').value,
+        password: $('regPassword').value,
+        role: $('regRole').value,
+      },
+    });
+    authToken = res.token;
+    enterConsole(res.user);
+    if (Array.isArray(res.backupCodes)) {
+      latestBackupCodes = res.backupCodes;
+      const grid = $('regCodesGrid');
+      grid.replaceChildren();
+      res.backupCodes.forEach((c) => {
+        const chip = document.createElement('div');
+        chip.className = 'code-chip';
+        chip.textContent = c;
+        grid.appendChild(chip);
+      });
+      $('regCodesModal').classList.remove('hidden');
+    }
+  } catch (err) {
+    showAlert('authAlert', err.message);
+  }
+});
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  hideAlert('authAlert');
+  try {
+    const res = await apiFetch('/api/login', {
+      method: 'POST',
+      body: { email: $('loginEmail').value, password: $('loginPassword').value },
+    });
+    authToken = res.token;
+    if (res.mfaRequired) {
+      pendingMfaMethods = res.availableMethods;
+      selectedMfaMethod = pendingMfaMethods[0] || 'totp';
+      $('primaryAuthPanel').classList.add('hidden');
+      $('mfaChallengePanel').classList.remove('hidden');
+      $('mfaMaskedEmail').textContent = `Account: ${res.maskedEmail}`;
+      renderMfaMethodTabs(pendingMfaMethods);
+    } else {
+      enterConsole(res.user);
+    }
+  } catch (err) {
+    showAlert('authAlert', err.message);
+  }
+});
+
+$('cancelMfaBtn').addEventListener('click', () => {
+  authToken = null;
+  $('mfaChallengePanel').classList.add('hidden');
+  $('primaryAuthPanel').classList.remove('hidden');
+  hideAlert('mfaAlert');
+});
+
+$('sendEmailOtpBtn').addEventListener('click', async () => {
+  hideAlert('mfaAlert');
+  try {
+    const res = await apiFetch('/api/mfa/email-otp/send', { method: 'POST', body: {} });
+    if (emailOtpTimerId) window.clearInterval(emailOtpTimerId);
+    emailOtpTimerId = window.setInterval(() => {
+      const rem = Math.max(0, Math.ceil((res.expiresAt - Date.now()) / 1000));
+      $('emailOtpTimerText').textContent = `Expires in ${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')}`;
+      if (rem === 0) window.clearInterval(emailOtpTimerId);
+    }, 1000);
+
+    const inbox = await apiFetch('/api/sandbox-inbox');
+    if (inbox.messages && inbox.messages.length > 0) {
+      const list = $('sandboxInboxList');
+      list.replaceChildren();
+      inbox.messages.forEach((msg) => {
+        const row = document.createElement('div');
+        row.className = 'row-between';
+        const txt = document.createElement('span');
+        txt.className = 'muted-xs';
+        txt.textContent = `${msg.subject} (${msg.toEmail})`;
+        const fill = document.createElement('button');
+        fill.type = 'button';
+        fill.className = 'btn-primary-sm mono';
+        fill.textContent = `Fill ${msg.code}`;
+        fill.addEventListener('click', () => mfaEmailOtp.setValue(msg.code));
+        row.append(txt, fill);
+        list.appendChild(row);
+      });
+      $('sandboxInboxBox').classList.remove('hidden');
+    }
+  } catch (err) {
+    showAlert('mfaAlert', err.message);
+  }
+});
+
+$('mfaVerifyForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  hideAlert('mfaAlert');
+  const code =
+    selectedMfaMethod === 'totp'
+      ? mfaTotpOtp.getValue()
+      : selectedMfaMethod === 'email_otp'
+        ? mfaEmailOtp.getValue()
+        : $('mfaBackupInput').value;
+  try {
+    const res = await apiFetch('/api/verify-mfa', {
+      method: 'POST',
+      body: { method: selectedMfaMethod, code },
+    });
+    $('mfaChallengePanel').classList.add('hidden');
+    $('primaryAuthPanel').classList.remove('hidden');
+    enterConsole(res.user);
+  } catch (err) {
+    showAlert('mfaAlert', err.message);
+  }
+});
+
+$('logoutBtn').addEventListener('click', async () => {
+  try {
+    await apiFetch('/api/logout', { method: 'POST', body: {} });
+  } catch {
+    // Clear memory token anyway
+  }
+  authToken = null;
+  currentUser = null;
+  $('consoleView').classList.add('hidden');
+  $('logoutBtn').classList.add('hidden');
+  $('authView').classList.remove('hidden');
+});
+
+document.querySelectorAll('.nav-item, .bottom-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchConsoleTab(btn.getAttribute('data-tab')));
+});
+
+$('setupTotpBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiFetch('/api/mfa/totp/setup', { method: 'POST', body: {} });
+    currentTotpSecret = res.secret;
+    $('totpSecretText').textContent = res.secret;
+    renderQrSvg(res.qrRows);
+    $('totpWizard').classList.remove('hidden');
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('fillSimTotpBtn').addEventListener('click', async () => {
+  if (!currentTotpSecret) return;
+  const code = await computeWebCryptoTotp(currentTotpSecret);
+  enrollTotpOtp.setValue(code);
+});
+
+$('enableTotpForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiFetch('/api/mfa/totp/enable', {
+      method: 'POST',
+      body: { code: enrollTotpOtp.getValue() },
+    });
+    currentUser = res.user;
+    $('totpWizard').classList.add('hidden');
+    renderMfaStatus(res.user);
+    showAlert('consoleAlert', 'Authenticator App (TOTP) activated.', true);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('showDisableTotpBtn').addEventListener('click', () => $('disableTotpForm').classList.toggle('hidden'));
+$('disableTotpForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiFetch('/api/mfa/totp/disable', {
+      method: 'POST',
+      body: { password: $('disableTotpPass').value, code: $('disableTotpCode').value },
+    });
+    currentUser = res.user;
+    $('disableTotpForm').classList.add('hidden');
+    renderMfaStatus(res.user);
+    showAlert('consoleAlert', 'TOTP disabled.', true);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('toggleEmailBtn').addEventListener('click', () => $('emailToggleForm').classList.toggle('hidden'));
+$('emailToggleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiFetch('/api/mfa/email/toggle', {
+      method: 'POST',
+      body: { password: $('emailTogglePass').value, enabled: !currentUser.mfa.emailOtpEnabled },
+    });
+    currentUser = res.user;
+    $('emailToggleForm').classList.add('hidden');
+    $('emailTogglePass').value = '';
+    renderMfaStatus(res.user);
+    showAlert('consoleAlert', 'Updated Email OTP status.', true);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('showRegenBtn').addEventListener('click', () => $('regenForm').classList.toggle('hidden'));
+$('regenForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiFetch('/api/mfa/backup-codes/regenerate', {
+      method: 'POST',
+      body: { password: $('regenPass').value },
+    });
+    currentUser = res.user;
+    latestBackupCodes = res.backupCodes;
+    $('regenForm').classList.add('hidden');
+    $('regenPass').value = '';
+    const grid = $('revealedCodesGrid');
+    grid.replaceChildren();
+    res.backupCodes.forEach((c) => {
+      const chip = document.createElement('div');
+      chip.className = 'code-chip';
+      chip.textContent = c;
+      grid.appendChild(chip);
+    });
+    $('revealedCodesBox').classList.remove('hidden');
+    renderMfaStatus(res.user);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('copyCodesBtn').addEventListener('click', () => navigator.clipboard.writeText(latestBackupCodes.join('\n')));
+$('copyRegCodesBtn').addEventListener('click', () => navigator.clipboard.writeText(latestBackupCodes.join('\n')));
+$('closeRegCodesBtn').addEventListener('click', () => $('regCodesModal').classList.add('hidden'));
+$('downloadCodesBtn').addEventListener('click', () => {
+  const blob = new Blob([latestBackupCodes.join('\n')], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'sentinel-auth-backup-codes.txt';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+$('refreshSessionsBtn').addEventListener('click', () => void loadSessions());
+$('revokeOthersBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiFetch('/api/user/sessions/revoke', { method: 'POST', body: { revokeOthers: true } });
+    await loadSessions();
+    showAlert('consoleAlert', `Revoked ${res.revokedCount ?? 0} other session(s).`, true);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('refreshAuditBtn').addEventListener('click', () => void loadAuditLogs());
+$('auditSearchInput').addEventListener('input', () => void loadAuditLogs());
+document.querySelectorAll('#auditFilterTabs .seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#auditFilterTabs .seg-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    auditStatusFilter = btn.getAttribute('data-status');
+    void loadAuditLogs();
+  });
+});
+
+$('changePasswordForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await apiFetch('/api/user/password', {
+      method: 'POST',
+      body: {
+        currentPassword: $('currPassInput').value,
+        newPassword: $('newPassInput').value,
+        revokeOthers: $('revokeOthersOnPass').checked,
+      },
+    });
+    $('currPassInput').value = '';
+    $('newPassInput').value = '';
+    showAlert('consoleAlert', 'Password updated with BCrypt.', true);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+$('refreshAdminUsersBtn').addEventListener('click', () => void loadAdminUsers());
+
+// Live 30s TOTP helper refresh
+window.setInterval(async () => {
+  const secLeft = 30 - (Math.floor(Date.now() / 1000) % 30);
+  $('challengeTotpTimer').textContent = `${secLeft}s`;
+  if (currentTotpSecret && !$('totpWizard').classList.contains('hidden')) {
+    const code = await computeWebCryptoTotp(currentTotpSecret);
+    $('fillSimTotpBtn').textContent = `Fill ${code} (${secLeft}s)`;
+  }
+}, 1000);
+
+// Init saved theme
+try {
+  const saved = window.localStorage.getItem('sentinelauth_theme');
+  applyTheme(saved === 'gold' ? 'gold' : 'cyber');
+} catch {
+  applyTheme('cyber');
+}

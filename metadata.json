@@ -1,0 +1,8 @@
+{
+  "name": "SentinelAuth — Multifactor Authentication System",
+  "description": "Structured full-stack secure authentication platform with salted scrypt hashing, RFC 6238 TOTP, Email OTP, recovery backup codes, session management, and security audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
