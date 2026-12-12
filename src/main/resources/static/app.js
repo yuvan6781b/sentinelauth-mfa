@@ -8,8 +8,27 @@ let latestBackupCodes = [];
 let currentTotpSecret = null;
 let auditStatusFilter = 'ALL';
 let emailOtpTimerId = null;
+let sessionPollTimerId = null;
+let revocationAlertShown = false;
+let emailOtpAutoSent = false;
 
+const REVOKED_MESSAGE = 'You have been signed out by the user';
 const $ = (id) => document.getElementById(id);
+
+function clearBackgroundTimers() {
+  if (sessionPollTimerId) {
+    window.clearInterval(sessionPollTimerId);
+    sessionPollTimerId = null;
+  }
+  if (emailOtpTimerId) {
+    window.clearInterval(emailOtpTimerId);
+    emailOtpTimerId = null;
+  }
+  if (typeof gameTimerId !== 'undefined' && gameTimerId) {
+    window.clearInterval(gameTimerId);
+    gameTimerId = null;
+  }
+}
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
@@ -25,6 +44,29 @@ function applyTheme(theme) {
   }
 }
 
+function handleForcedSignOut(message) {
+  if (revocationAlertShown) return;
+  revocationAlertShown = true;
+  clearBackgroundTimers();
+  gameActive = false;
+  authToken = null;
+  currentUser = null;
+  $('mfaChallengePanel').classList.add('hidden');
+  $('primaryAuthPanel').classList.remove('hidden');
+  $('consoleView').classList.add('hidden');
+  $('logoutBtn').classList.add('hidden');
+  $('authView').classList.remove('hidden');
+  const displayMsg = message && message.includes('signed out by the user') ? REVOKED_MESSAGE : message || REVOKED_MESSAGE;
+  showAlert('authAlert', displayMsg);
+  window.setTimeout(() => {
+    try {
+      window.alert(REVOKED_MESSAGE);
+    } catch {
+      // Ignore if alert dialog is blocked
+    }
+  }, 50);
+}
+
 async function apiFetch(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (authToken) {
@@ -38,12 +80,7 @@ async function apiFetch(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && currentUser) {
-      authToken = null;
-      currentUser = null;
-      $('consoleView').classList.add('hidden');
-      $('logoutBtn').classList.add('hidden');
-      $('authView').classList.remove('hidden');
-      showAlert('authAlert', data.error || 'Session expired or revoked.');
+      handleForcedSignOut(data.error || REVOKED_MESSAGE);
     }
     throw new Error(data.error || `Request failed (${res.status})`);
   }
@@ -176,10 +213,23 @@ async function computeWebCryptoTotp(base32Secret) {
 
 function enterConsole(user) {
   currentUser = user;
+  revocationAlertShown = false;
   if (emailOtpTimerId) {
     window.clearInterval(emailOtpTimerId);
     emailOtpTimerId = null;
   }
+  if (sessionPollTimerId) {
+    window.clearInterval(sessionPollTimerId);
+  }
+  sessionPollTimerId = window.setInterval(async () => {
+    if (!authToken || !currentUser) return;
+    try {
+      await apiFetch('/api/me');
+    } catch {
+      // 401 handled inside apiFetch -> handleForcedSignOut
+    }
+  }, 3000);
+
   mfaTotpOtp.setValue('');
   mfaEmailOtp.setValue('');
   enrollTotpOtp.setValue('');
@@ -190,7 +240,7 @@ function enterConsole(user) {
   $('sidebarUsername').textContent = user.username;
   $('sidebarEmail').textContent = user.email;
   renderMfaStatus(user);
-  switchConsoleTab('mfa');
+  switchConsoleTab('vault');
 }
 
 function renderMfaStatus(user) {
@@ -200,6 +250,8 @@ function renderMfaStatus(user) {
   $('statFactors').textContent = `${count}/2`;
   $('statBackups').textContent = String(mfa.backupCodesRemaining);
   $('statRole').textContent = user.role;
+  $('guidedStep1Status').textContent = mfa.mfaConfigured ? 'Step 1 Done' : 'Step 1 Pending';
+  $('vaultLockState').textContent = mfa.mfaConfigured ? 'MFA Protected' : 'Password Only';
 
   $('setupTotpBtn').classList.toggle('hidden', mfa.totpEnabled);
   $('showDisableTotpBtn').classList.toggle('hidden', !mfa.totpEnabled);
@@ -208,7 +260,13 @@ function renderMfaStatus(user) {
 }
 
 function switchConsoleTab(tab) {
-  const panels = { mfa: 'tabMfa', sessions: 'tabSessions', audit: 'tabAudit', policy: 'tabPolicy' };
+  const panels = {
+    vault: 'tabVault',
+    mfa: 'tabMfa',
+    sessions: 'tabSessions',
+    audit: 'tabAudit',
+    policy: 'tabPolicy',
+  };
   Object.entries(panels).forEach(([k, id]) => {
     $(id).classList.toggle('hidden', k !== tab);
   });
@@ -217,9 +275,25 @@ function switchConsoleTab(tab) {
   });
   hideAlert('consoleAlert');
 
+  if (tab === 'vault') void loadVault();
   if (tab === 'sessions') void loadSessions();
   if (tab === 'audit') void loadAuditLogs();
   if (tab === 'policy' && currentUser?.role === 'ADMIN') void loadAdminUsers();
+}
+
+async function loadVault() {
+  try {
+    const res = await apiFetch('/api/user/vault');
+    const v = res.vault;
+    $('vaultPoints').textContent = String(v.points ?? 100);
+    $('vaultHighScore').textContent = String(v.highScore ?? 0);
+    $('vaultGamesPlayed').textContent = String(v.gamesPlayed ?? 0);
+    $('vaultDisplayName').value = v.displayName || currentUser?.username || '';
+    $('vaultTitleInput').value = v.vaultTitle || 'Vault Member';
+    $('vaultBioInput').value = v.bio || '';
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
 }
 
 async function loadSessions() {
@@ -370,9 +444,10 @@ function renderMfaMethodTabs(methods) {
     btn.addEventListener('click', () => {
       selectedMfaMethod = m;
       renderMfaMethodTabs(methods);
-      $('mfaTotpBox').classList.toggle('hidden', m !== 'totp');
-      $('mfaEmailBox').classList.toggle('hidden', m !== 'email_otp');
-      $('mfaBackupBox').classList.toggle('hidden', m !== 'backup_code');
+      if (m === 'email_otp' && !emailOtpAutoSent) {
+        emailOtpAutoSent = true;
+        void dispatchEmailOtp();
+      }
     });
     tabs.appendChild(btn);
   });
@@ -463,10 +538,17 @@ $('loginForm').addEventListener('submit', async (e) => {
     if (res.mfaRequired) {
       pendingMfaMethods = res.availableMethods;
       selectedMfaMethod = pendingMfaMethods[0] || 'totp';
+      emailOtpAutoSent = false;
+      $('sandboxInboxBox').classList.add('hidden');
+      $('emailOtpTimerText').textContent = 'Expires in 3 minutes';
       $('primaryAuthPanel').classList.add('hidden');
       $('mfaChallengePanel').classList.remove('hidden');
       $('mfaMaskedEmail').textContent = `Account: ${res.maskedEmail}`;
       renderMfaMethodTabs(pendingMfaMethods);
+      if (selectedMfaMethod === 'email_otp') {
+        emailOtpAutoSent = true;
+        void dispatchEmailOtp();
+      }
     } else {
       enterConsole(res.user);
     }
@@ -476,22 +558,35 @@ $('loginForm').addEventListener('submit', async (e) => {
 });
 
 $('cancelMfaBtn').addEventListener('click', () => {
+  clearBackgroundTimers();
+  emailOtpAutoSent = false;
   authToken = null;
+  $('sandboxInboxBox').classList.add('hidden');
+  $('emailOtpTimerText').textContent = 'Expires in 3 minutes';
   $('mfaChallengePanel').classList.add('hidden');
   $('primaryAuthPanel').classList.remove('hidden');
   hideAlert('mfaAlert');
 });
 
-$('sendEmailOtpBtn').addEventListener('click', async () => {
+async function dispatchEmailOtp() {
   hideAlert('mfaAlert');
   try {
     const res = await apiFetch('/api/mfa/email-otp/send', { method: 'POST', body: {} });
+    const ttlMs = res.serverNow && res.expiresAt
+      ? Math.max(1000, res.expiresAt - res.serverNow)
+      : (res.ttlSeconds || 180) * 1000;
+    const localExpiresAt = Date.now() + ttlMs;
     if (emailOtpTimerId) window.clearInterval(emailOtpTimerId);
-    emailOtpTimerId = window.setInterval(() => {
-      const rem = Math.max(0, Math.ceil((res.expiresAt - Date.now()) / 1000));
+    const updateTimer = () => {
+      const rem = Math.max(0, Math.ceil((localExpiresAt - Date.now()) / 1000));
       $('emailOtpTimerText').textContent = `Expires in ${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')}`;
-      if (rem === 0) window.clearInterval(emailOtpTimerId);
-    }, 1000);
+      if (rem === 0 && emailOtpTimerId) window.clearInterval(emailOtpTimerId);
+    };
+    updateTimer();
+    emailOtpTimerId = window.setInterval(updateTimer, 1000);
+    if (res.message) {
+      showAlert('mfaAlert', res.message, true);
+    }
 
     const inbox = await apiFetch('/api/sandbox-inbox');
     if (inbox.messages && inbox.messages.length > 0) {
@@ -516,7 +611,9 @@ $('sendEmailOtpBtn').addEventListener('click', async () => {
   } catch (err) {
     showAlert('mfaAlert', err.message);
   }
-});
+}
+
+$('sendEmailOtpBtn').addEventListener('click', () => void dispatchEmailOtp());
 
 $('mfaVerifyForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -541,6 +638,8 @@ $('mfaVerifyForm').addEventListener('submit', async (e) => {
 });
 
 $('logoutBtn').addEventListener('click', async () => {
+  clearBackgroundTimers();
+  gameActive = false;
   try {
     await apiFetch('/api/logout', { method: 'POST', body: {} });
   } catch {
@@ -708,6 +807,137 @@ $('changePasswordForm').addEventListener('submit', async (e) => {
 });
 
 $('refreshAdminUsersBtn').addEventListener('click', () => void loadAdminUsers());
+
+// Vault Profile Save
+$('vaultProfileForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await apiFetch('/api/user/vault/profile', {
+      method: 'POST',
+      body: {
+        displayName: $('vaultDisplayName').value,
+        vaultTitle: $('vaultTitleInput').value,
+        bio: $('vaultBioInput').value,
+      },
+    });
+    await loadVault();
+    showAlert('consoleAlert', 'Protected Vault profile saved.', true);
+  } catch (err) {
+    showAlert('consoleAlert', err.message);
+  }
+});
+
+// Cyber Reflex Vault Mini-Game
+let gameTimerId = null;
+let gameScore = 0;
+let gameCombo = 1;
+let gameHits = 0;
+let gameActive = false;
+const vaultTiles = Array.from({ length: 12 }, () => ({ kind: 'idle', expiresAt: 0 }));
+
+function renderVaultGameGrid() {
+  const grid = $('vaultGameGrid');
+  if (!grid) return;
+  grid.replaceChildren();
+  vaultTiles.forEach((tile, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `vault-node ${tile.kind === 'idle' ? '' : tile.kind}`;
+    btn.disabled = !gameActive;
+    btn.textContent =
+      tile.kind === 'target'
+        ? `+${15 * gameCombo}`
+        : tile.kind === 'bonus'
+          ? `+${35 * gameCombo}`
+          : tile.kind === 'hazard'
+            ? '-10'
+            : `NODE ${idx + 1}`;
+    btn.addEventListener('click', () => {
+      if (!gameActive) return;
+      const curr = vaultTiles[idx];
+      vaultTiles[idx] = { kind: 'idle', expiresAt: 0 };
+      if (curr.kind === 'hazard') {
+        gameCombo = 1;
+        gameScore = Math.max(0, gameScore - 10);
+      } else if (curr.kind === 'target' || curr.kind === 'bonus') {
+        gameScore += (curr.kind === 'bonus' ? 35 : 15) * gameCombo;
+        gameHits += 1;
+        gameCombo = Math.min(4, gameCombo + 1);
+      } else {
+        gameCombo = 1;
+      }
+      $('gameScoreText').textContent = String(gameScore);
+      $('gameComboText').textContent = `x${gameCombo}`;
+      $('gameHitsText').textContent = String(gameHits);
+      renderVaultGameGrid();
+    });
+    grid.appendChild(btn);
+  });
+}
+
+renderVaultGameGrid();
+
+$('startVaultGameBtn').addEventListener('click', () => {
+  if (gameTimerId) window.clearInterval(gameTimerId);
+  gameScore = 0;
+  gameCombo = 1;
+  gameHits = 0;
+  gameActive = true;
+  vaultTiles.forEach((t) => {
+    t.kind = 'idle';
+    t.expiresAt = 0;
+  });
+  $('gameScoreText').textContent = '0';
+  $('gameComboText').textContent = 'x1';
+  $('gameHitsText').textContent = '0';
+  const endAt = Date.now() + 20000;
+
+  gameTimerId = window.setInterval(async () => {
+    const now = Date.now();
+    const rem = Math.max(0, Math.ceil((endAt - now) / 1000));
+    $('gameTimerText').textContent = `${rem}s`;
+    if (rem === 0) {
+      window.clearInterval(gameTimerId);
+      gameTimerId = null;
+      gameActive = false;
+      vaultTiles.forEach((t) => {
+        t.kind = 'idle';
+        t.expiresAt = 0;
+      });
+      renderVaultGameGrid();
+      try {
+        await apiFetch('/api/user/vault/score', { method: 'POST', body: { score: gameScore } });
+        await loadVault();
+        showAlert('consoleAlert', `Saved +${gameScore} points to your protected Vault!`, true);
+      } catch (err) {
+        showAlert('consoleAlert', err.message);
+      }
+      return;
+    }
+
+    vaultTiles.forEach((t) => {
+      if (t.expiresAt <= now) {
+        t.kind = 'idle';
+        t.expiresAt = 0;
+      }
+    });
+    const active = vaultTiles.filter((t) => t.kind === 'target' || t.kind === 'bonus').length;
+    if (active < 3) {
+      const idles = vaultTiles
+        .map((t, i) => (t.kind === 'idle' ? i : -1))
+        .filter((i) => i !== -1);
+      if (idles.length > 0) {
+        const pick = idles[Math.floor(Math.random() * idles.length)];
+        const roll = Math.random();
+        vaultTiles[pick] = {
+          kind: roll < 0.18 ? 'bonus' : roll < 0.3 ? 'hazard' : 'target',
+          expiresAt: now + 1400,
+        };
+      }
+    }
+    renderVaultGameGrid();
+  }, 350);
+});
 
 // Live 30s TOTP helper refresh
 window.setInterval(async () => {

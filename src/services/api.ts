@@ -10,17 +10,26 @@ import type {
   TotpSetupData,
   UserProfile,
   UserRole,
+  VaultProfile,
 } from '../types/auth';
 
 export class ApiError extends Error {
   status: number;
   lockedUntil?: number;
+  revoked?: boolean;
 
-  constructor(message: string, status: number, lockedUntil?: number) {
+  constructor(message: string, status: number, lockedUntil?: number, revoked?: boolean) {
     super(message);
     this.status = status;
     this.lockedUntil = lockedUntil;
+    this.revoked = revoked;
   }
+}
+
+let unauthorizedHandler: ((message: string) => void) | null = null;
+
+export function setUnauthorizedHandler(handler: ((message: string) => void) | null) {
+  unauthorizedHandler = handler;
 }
 
 async function requestJson<T>(
@@ -50,14 +59,15 @@ async function requestJson<T>(
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
     lockedUntil?: number;
+    revoked?: boolean;
   };
 
   if (!res.ok) {
-    throw new ApiError(
-      data.error || `Request failed with status ${res.status}`,
-      res.status,
-      data.lockedUntil
-    );
+    const errMsg = data.error || `Request failed with status ${res.status}`;
+    if (res.status === 401 && options.token && unauthorizedHandler) {
+      unauthorizedHandler(errMsg);
+    }
+    throw new ApiError(errMsg, res.status, data.lockedUntil, data.revoked);
   }
 
   return data as T;
@@ -100,13 +110,18 @@ export const authApi = {
   },
 
   sendEmailOtp(mfaChallengeToken: string) {
-    return requestJson<{ sent: boolean; maskedEmail: string; expiresAt: number }>(
-      '/api/auth/mfa/email-otp/send',
-      {
-        method: 'POST',
-        body: { mfaChallengeToken },
-      }
-    );
+    return requestJson<{
+      sent: boolean;
+      maskedEmail: string;
+      serverNow?: number;
+      expiresAt: number;
+      ttlSeconds?: number;
+      deliveryMode?: 'smtp' | 'sandbox';
+      message?: string;
+    }>('/api/auth/mfa/email-otp/send', {
+      method: 'POST',
+      body: { mfaChallengeToken },
+    });
   },
 
   getSandboxInbox(mfaChallengeToken: string) {
@@ -253,6 +268,34 @@ export const securityApi = {
       {
         method: 'POST',
         token,
+      }
+    );
+  },
+
+  getVault(token: string) {
+    return requestJson<{ vault: VaultProfile; user: UserProfile }>('/api/security/vault', {
+      token,
+    });
+  },
+
+  updateVaultProfile(
+    token: string,
+    payload: { displayName: string; vaultTitle: string; bio: string }
+  ) {
+    return requestJson<{ user: UserProfile; vault: VaultProfile }>('/api/security/vault/profile', {
+      method: 'POST',
+      token,
+      body: payload,
+    });
+  },
+
+  saveVaultScore(token: string, payload: { score: number; hits: number }) {
+    return requestJson<{ user: UserProfile; vault: VaultProfile; earnedPoints: number }>(
+      '/api/security/vault/score',
+      {
+        method: 'POST',
+        token,
+        body: payload,
       }
     );
   },

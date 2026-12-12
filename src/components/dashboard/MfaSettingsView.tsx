@@ -597,9 +597,10 @@ export function MfaSettingsView() {
                 </span>
               </div>
               <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
-                Receive a 6-digit verification code at{' '}
+                Receive a 6-digit verification code (180-second validity) at{' '}
                 <span className="font-medium text-slate-900 dark:text-white">{user.email}</span>{' '}
-                during sign-in challenges.
+                during sign-in challenges. If SMTP isn&apos;t configured, codes appear right inside
+                the Live Sandbox Inbox for easy testing.
               </p>
             </div>
           </div>

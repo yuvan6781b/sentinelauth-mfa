@@ -67,3 +67,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     INDEX idx_audit_user_created (user_id, created_at),
     INDEX idx_audit_status_created (status, created_at)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS vault_profiles (
+    user_id BIGINT PRIMARY KEY,
+    display_name VARCHAR(80) NOT NULL,
+    vault_title VARCHAR(64) NOT NULL DEFAULT 'Vault Member',
+    bio VARCHAR(255) NOT NULL DEFAULT 'Protected by SentinelAuth multifactor authentication.',
+    points INT NOT NULL DEFAULT 100,
+    high_score INT NOT NULL DEFAULT 0,
+    games_played INT NOT NULL DEFAULT 0,
+    last_played_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_vault_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

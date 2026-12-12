@@ -247,17 +247,26 @@ public class AuthHandler implements HttpHandler {
 
         String otp = TokenUtil.generateNumericOtp(6);
         String otpHash = TokenUtil.hashCodeWithSalt(otp);
-        Instant expiry = Instant.now().plus(config.getOtpExpiryMinutes(), ChronoUnit.MINUTES);
-        otpDao.createChallenge(user.getId(), otpHash, Timestamp.from(expiry));
-        emailService.sendOtpEmail(user.getId(), user.getEmail(), otp, expiry.toEpochMilli());
+        long serverNowMs = System.currentTimeMillis();
+        long ttlSeconds = Math.max(60L, config.getOtpExpiryMinutes() * 60L);
+        long expiresAtMs = serverNowMs + (ttlSeconds * 1000L);
+        otpDao.createChallenge(user.getId(), otpHash, new Timestamp(expiresAtMs));
+        emailService.sendOtpEmail(user.getId(), user.getEmail(), otp, expiresAtMs);
 
         auditLogDao.log(user.getId(), "EMAIL_OTP_SENT", "SUCCESS", HttpUtil.getClientIp(exchange),
-                "Issued 3-minute Email OTP challenge.");
+                "Issued " + ttlSeconds + "-second Email OTP challenge.");
 
+        boolean smtpConfigured = emailService.isSmtpConfigured();
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("sent", true);
         res.put("maskedEmail", maskEmail(user.getEmail()));
-        res.put("expiresAt", expiry.toEpochMilli());
+        res.put("serverNow", serverNowMs);
+        res.put("expiresAt", expiresAtMs);
+        res.put("ttlSeconds", ttlSeconds);
+        res.put("deliveryMode", smtpConfigured ? "smtp" : "sandbox");
+        res.put("message", smtpConfigured
+                ? "6-digit verification code sent via SMTP (" + ttlSeconds + "s validity)."
+                : "6-digit verification code generated (" + ttlSeconds + "s window). SMTP is not configured, so the code was delivered to the Console / Local Mail Fallback below.");
         HttpUtil.sendJson(exchange, 200, res);
     }
 

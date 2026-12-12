@@ -23,9 +23,21 @@ export type AuditEventType =
   | 'SESSION_CREATED'
   | 'SESSION_REVOKED'
   | 'SESSIONS_REVOKED_ALL'
+  | 'VAULT_PROFILE_UPDATED'
+  | 'VAULT_GAME_SCORED'
   | 'LOGOUT';
 
 export type AuditOutcome = 'success' | 'warning' | 'failure' | 'blocked';
+
+export interface VaultProfile {
+  displayName: string;
+  vaultTitle: string;
+  bio: string;
+  points: number;
+  highScore: number;
+  gamesPlayed: number;
+  lastPlayedAt: number | null;
+}
 
 export interface PendingEmailOtp {
   codeHash: string;
@@ -44,6 +56,7 @@ export interface UserRecord {
   updatedAt: number;
   failedLoginAttempts: number;
   lockedUntil: number | null;
+  vault?: VaultProfile;
   mfa: {
     totpEnabled: boolean;
     totpSecret: string | null;

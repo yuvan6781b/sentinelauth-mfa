@@ -7,6 +7,7 @@ import com.sentinelauth.dao.BackupCodeDao;
 import com.sentinelauth.dao.OtpChallengeDao;
 import com.sentinelauth.dao.SessionDao;
 import com.sentinelauth.dao.UserDao;
+import com.sentinelauth.dao.VaultDao;
 import com.sentinelauth.handler.AuthHandler;
 import com.sentinelauth.handler.MfaHandler;
 import com.sentinelauth.handler.SessionAndAdminHandler;
@@ -35,6 +36,7 @@ public class App {
         OtpChallengeDao otpDao = new OtpChallengeDao(db);
         BackupCodeDao backupCodeDao = new BackupCodeDao(db);
         AuditLogDao auditLogDao = new AuditLogDao(db);
+        VaultDao vaultDao = new VaultDao(db);
         EmailService emailService = new EmailService(config);
         AuthMiddleware authMiddleware = new AuthMiddleware(sessionDao, userDao);
 
@@ -43,7 +45,7 @@ public class App {
         MfaHandler mfaHandler = new MfaHandler(
                 userDao, sessionDao, backupCodeDao, auditLogDao, authMiddleware);
         SessionAndAdminHandler sessionAndAdminHandler = new SessionAndAdminHandler(
-                config, userDao, sessionDao, auditLogDao, authMiddleware);
+                config, userDao, sessionDao, auditLogDao, vaultDao, authMiddleware);
         StaticHandler staticHandler = new StaticHandler();
 
         InetSocketAddress bindAddr = new InetSocketAddress(config.getServerHost(), config.getServerPort());
@@ -71,6 +73,7 @@ public class App {
         server.createContext("/api/user/sessions", sessionAndAdminHandler);
         server.createContext("/api/user/password", sessionAndAdminHandler);
         server.createContext("/api/user/logs", sessionAndAdminHandler);
+        server.createContext("/api/user/vault", sessionAndAdminHandler);
         server.createContext("/api/admin/logs", sessionAndAdminHandler);
         server.createContext("/api/admin/users", sessionAndAdminHandler);
         server.createContext("/api/admin/unlock", sessionAndAdminHandler);

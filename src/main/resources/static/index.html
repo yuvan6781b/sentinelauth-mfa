@@ -176,7 +176,8 @@
   <div id="consoleView" class="console-shell hidden">
     <aside class="sidebar">
       <nav class="sidebar-nav">
-        <button type="button" class="nav-item active" data-tab="mfa">MFA &amp; Factors</button>
+        <button type="button" class="nav-item active" data-tab="vault">Game &amp; Vault Hub</button>
+        <button type="button" class="nav-item" data-tab="mfa">MFA &amp; Factors</button>
         <button type="button" class="nav-item" data-tab="sessions">Active Sessions</button>
         <button type="button" class="nav-item" data-tab="audit">Audit Trail</button>
         <button type="button" class="nav-item" data-tab="policy">Password &amp; Admin</button>
@@ -190,8 +191,109 @@
     <main class="console-main">
       <div id="consoleAlert" class="alert hidden"></div>
 
+      <!-- On-Screen Guided Steps -->
+      <section class="card stack-sm guided-card" aria-label="Guided Steps">
+        <div class="row-between">
+          <div>
+            <strong>Quick Guided Walkthrough · 3 Steps</strong>
+            <div class="muted-xs">Follow these steps to verify MFA and live multi-device revocation.</div>
+          </div>
+          <span id="guidedStep1Status" class="mono badge-accent">Step 1 Pending</span>
+        </div>
+        <div class="guided-grid">
+          <div class="guided-step">
+            <div class="mono muted-xs">STEP 1</div>
+            <strong>Enable TOTP or Email OTP</strong>
+            <p class="muted-xs">Open MFA &amp; Factors to activate Authenticator or Email OTP.</p>
+          </div>
+          <div class="guided-step">
+            <div class="mono muted-xs">STEP 2</div>
+            <strong>Sign in from another device/browser</strong>
+            <p class="muted-xs">Log in from a second tab, incognito window, or mobile browser.</p>
+          </div>
+          <div class="guided-step">
+            <div class="mono muted-xs">STEP 3</div>
+            <strong>Revoke a session &amp; verify alert</strong>
+            <p class="muted-xs">Revoke the other session and see "You have been signed out by the user".</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 0: Game & Vault Hub -->
+      <section id="tabVault" class="tab-panel stack">
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <span class="muted-xs">Vault Points</span>
+            <strong id="vaultPoints" class="mono">100</strong>
+          </div>
+          <div class="metric-card">
+            <span class="muted-xs">High Score</span>
+            <strong id="vaultHighScore" class="mono">0</strong>
+          </div>
+          <div class="metric-card">
+            <span class="muted-xs">Rounds Played</span>
+            <strong id="vaultGamesPlayed" class="mono">0</strong>
+          </div>
+          <div class="metric-card">
+            <span class="muted-xs">Vault Lock</span>
+            <strong id="vaultLockState">-</strong>
+          </div>
+        </div>
+
+        <div class="vault-grid">
+          <div class="card stack">
+            <div class="row-between">
+              <div>
+                <h3>Cyber Reflex Vault · Mini Arcade</h3>
+                <p class="muted-xs">Tap glowing security targets during a 20s round to earn Vault Points.</p>
+              </div>
+              <button type="button" id="startVaultGameBtn" class="btn-primary-sm">Start 20s Round</button>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-card">
+                <span class="muted-xs">Round Score</span>
+                <strong id="gameScoreText" class="mono">0</strong>
+              </div>
+              <div class="metric-card">
+                <span class="muted-xs">Combo</span>
+                <strong id="gameComboText" class="mono">x1</strong>
+              </div>
+              <div class="metric-card">
+                <span class="muted-xs">Time Left</span>
+                <strong id="gameTimerText" class="mono">20s</strong>
+              </div>
+              <div class="metric-card">
+                <span class="muted-xs">Hits</span>
+                <strong id="gameHitsText" class="mono">0</strong>
+              </div>
+            </div>
+            <div id="vaultGameGrid" class="vault-game-grid"></div>
+          </div>
+
+          <div class="card stack">
+            <h3>Protected Profile Vault</h3>
+            <p class="muted-xs">Editable only after passing credential &amp; MFA verification.</p>
+            <form id="vaultProfileForm" class="stack-sm">
+              <label class="field">
+                <span>Display Name</span>
+                <input type="text" id="vaultDisplayName" required minlength="2" maxlength="80" />
+              </label>
+              <label class="field">
+                <span>Vault Codename</span>
+                <input type="text" id="vaultTitleInput" required maxlength="60" />
+              </label>
+              <label class="field">
+                <span>Protected Bio</span>
+                <input type="text" id="vaultBioInput" maxlength="240" />
+              </label>
+              <button type="submit" class="btn-primary">Save Protected Profile</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
       <!-- Tab 1: MFA & Factors -->
-      <section id="tabMfa" class="tab-panel stack">
+      <section id="tabMfa" class="tab-panel hidden stack">
         <div class="metrics-grid">
           <div class="metric-card">
             <span class="muted-xs">Protection Status</span>
@@ -348,7 +450,8 @@
 
     <!-- Mobile Sticky Bottom Navigation -->
     <nav class="bottom-nav" aria-label="Mobile Navigation">
-      <button type="button" class="bottom-btn active" data-tab="mfa">MFA</button>
+      <button type="button" class="bottom-btn active" data-tab="vault">Vault</button>
+      <button type="button" class="bottom-btn" data-tab="mfa">MFA</button>
       <button type="button" class="bottom-btn" data-tab="sessions">Sessions</button>
       <button type="button" class="bottom-btn" data-tab="audit">Audit</button>
       <button type="button" class="bottom-btn" data-tab="policy">Policy</button>

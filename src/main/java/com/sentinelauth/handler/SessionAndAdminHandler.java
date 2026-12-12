@@ -5,6 +5,7 @@ import com.sentinelauth.config.AppConfig;
 import com.sentinelauth.dao.AuditLogDao;
 import com.sentinelauth.dao.SessionDao;
 import com.sentinelauth.dao.UserDao;
+import com.sentinelauth.dao.VaultDao;
 import com.sentinelauth.http.AuthMiddleware;
 import com.sentinelauth.http.HttpUtil;
 import com.sentinelauth.model.AuditLog;
@@ -28,14 +29,16 @@ public class SessionAndAdminHandler implements HttpHandler {
     private final UserDao userDao;
     private final SessionDao sessionDao;
     private final AuditLogDao auditLogDao;
+    private final VaultDao vaultDao;
     private final AuthMiddleware authMiddleware;
 
     public SessionAndAdminHandler(AppConfig config, UserDao userDao, SessionDao sessionDao,
-                                  AuditLogDao auditLogDao, AuthMiddleware authMiddleware) {
+                                  AuditLogDao auditLogDao, VaultDao vaultDao, AuthMiddleware authMiddleware) {
         this.config = config;
         this.userDao = userDao;
         this.sessionDao = sessionDao;
         this.auditLogDao = auditLogDao;
+        this.vaultDao = vaultDao;
         this.authMiddleware = authMiddleware;
     }
 
@@ -53,6 +56,12 @@ public class SessionAndAdminHandler implements HttpHandler {
                 handleChangePassword(exchange);
             } else if ("/api/user/logs".equals(path) && "GET".equals(method)) {
                 handleUserLogs(exchange);
+            } else if ("/api/user/vault".equals(path) && "GET".equals(method)) {
+                handleGetVault(exchange);
+            } else if ("/api/user/vault/profile".equals(path) && "POST".equals(method)) {
+                handleUpdateVaultProfile(exchange);
+            } else if ("/api/user/vault/score".equals(path) && "POST".equals(method)) {
+                handleRecordVaultScore(exchange);
             } else if ("/api/admin/logs".equals(path) && "GET".equals(method)) {
                 handleAdminLogs(exchange);
             } else if ("/api/admin/users".equals(path) && "GET".equals(method)) {
@@ -165,6 +174,69 @@ public class SessionAndAdminHandler implements HttpHandler {
 
         List<AuditLog> logs = auditLogDao.findRecentByUser(ctx.user().getId(), 150);
         HttpUtil.sendJson(exchange, 200, Map.of("logs", formatLogs(logs)));
+    }
+
+    private void handleGetVault(HttpExchange exchange) throws IOException, SQLException {
+        AuthMiddleware.AuthContext ctx = authMiddleware.requireVerifiedSession(exchange);
+        if (ctx == null) return;
+
+        Map<String, Object> vault = vaultDao.getOrCreateVault(
+                ctx.user().getId(), ctx.user().getUsername(), ctx.user().getRole());
+        HttpUtil.sendJson(exchange, 200, Map.of("vault", vault));
+    }
+
+    private void handleUpdateVaultProfile(HttpExchange exchange) throws IOException, SQLException {
+        AuthMiddleware.AuthContext ctx = authMiddleware.requireVerifiedSession(exchange);
+        if (ctx == null) return;
+
+        JsonObject body = HttpUtil.readJsonObject(exchange);
+        String displayName = HttpUtil.getString(body, "displayName");
+        String vaultTitle = HttpUtil.getString(body, "vaultTitle");
+        String bio = HttpUtil.getString(body, "bio");
+
+        if (displayName == null || displayName.length() < 2 || displayName.length() > 80) {
+            HttpUtil.sendError(exchange, 400, "Display name must be between 2 and 80 characters.");
+            return;
+        }
+        if (vaultTitle == null || vaultTitle.isEmpty() || vaultTitle.length() > 60) {
+            HttpUtil.sendError(exchange, 400, "Vault title is required (max 60 chars).");
+            return;
+        }
+        if (bio == null || bio.isEmpty()) {
+            bio = "Protected by SentinelAuth multifactor authentication.";
+        } else if (bio.length() > 240) {
+            HttpUtil.sendError(exchange, 400, "Bio must be 240 characters or less.");
+            return;
+        }
+
+        Map<String, Object> vault = vaultDao.updateProfile(
+                ctx.user().getId(), displayName, vaultTitle, bio, ctx.user().getRole());
+        auditLogDao.log(ctx.user().getId(), "VAULT_PROFILE_UPDATED", "SUCCESS",
+                HttpUtil.getClientIp(exchange), "Updated protected Vault profile (" + vaultTitle + ").");
+        HttpUtil.sendJson(exchange, 200, Map.of("vault", vault));
+    }
+
+    private void handleRecordVaultScore(HttpExchange exchange) throws IOException, SQLException {
+        AuthMiddleware.AuthContext ctx = authMiddleware.requireVerifiedSession(exchange);
+        if (ctx == null) return;
+
+        JsonObject body = HttpUtil.readJsonObject(exchange);
+        if (!body.has("score") || body.get("score").isJsonNull()) {
+            HttpUtil.sendError(exchange, 400, "Game score is required.");
+            return;
+        }
+
+        int score = body.get("score").getAsInt();
+        if (score < 0 || score > 25000) {
+            HttpUtil.sendError(exchange, 400, "Game score must be between 0 and 25000.");
+            return;
+        }
+
+        Map<String, Object> vault = vaultDao.recordGameScore(
+                ctx.user().getId(), ctx.user().getUsername(), ctx.user().getRole(), score);
+        auditLogDao.log(ctx.user().getId(), "VAULT_GAME_SCORED", "SUCCESS",
+                HttpUtil.getClientIp(exchange), "Saved Reflex Vault score: +" + score + " pts.");
+        HttpUtil.sendJson(exchange, 200, Map.of("vault", vault, "earnedPoints", score));
     }
 
     private void handleAdminLogs(HttpExchange exchange) throws IOException, SQLException {

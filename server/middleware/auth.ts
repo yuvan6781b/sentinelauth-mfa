@@ -70,8 +70,19 @@ export async function requireAuth(
   const user = db.users.find((u) => u.id === payload.sub);
   const session = db.sessions.find((s) => s.id === payload.sid && s.userId === payload.sub);
 
-  if (!user || !session || session.revokedAt !== null || session.expiresAt <= Date.now()) {
-    res.status(401).json({ error: 'Session has been revoked or expired.' });
+  if (!user || !session || session.revokedAt !== null) {
+    res.status(401).json({
+      error: 'You have been signed out by the user',
+      revoked: true,
+    });
+    return;
+  }
+
+  if (session.expiresAt <= Date.now()) {
+    res.status(401).json({
+      error: 'Session has expired. Please sign in again.',
+      expired: true,
+    });
     return;
   }
 

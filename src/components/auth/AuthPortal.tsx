@@ -31,7 +31,15 @@ const METHOD_LABELS: Record<MfaMethod, string> = {
 };
 
 export function AuthPortal() {
-  const { login, register, verifyMfa, mfaChallenge, cancelMfaChallenge } = useAuth();
+  const {
+    login,
+    register,
+    verifyMfa,
+    mfaChallenge,
+    cancelMfaChallenge,
+    signedOutAlert,
+    dismissSignedOutAlert,
+  } = useAuth();
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
@@ -45,10 +53,11 @@ export function AuthPortal() {
   const [otpCode, setOtpCode] = useState('');
   const [backupCode, setBackupCode] = useState('');
   const [emailSentTo, setEmailSentTo] = useState<string | null>(null);
+  const [emailDeliveryMessage, setEmailDeliveryMessage] = useState<string | null>(null);
   const [emailOtpExpiresAt, setEmailOtpExpiresAt] = useState<number | null>(null);
   const [emailOtpRemainingSec, setEmailOtpRemainingSec] = useState(0);
   const [sandboxEmails, setSandboxEmails] = useState<SandboxEmail[]>([]);
-  const [showSimulatedInbox, setShowSimulatedInbox] = useState(false);
+  const [showSimulatedInbox, setShowSimulatedInbox] = useState(true);
   const [challengeRemainingSec, setChallengeRemainingSec] = useState(0);
   const [totpSecondsLeft, setTotpSecondsLeft] = useState(() => 30 - (Math.floor(Date.now() / 1000) % 30));
 
@@ -69,9 +78,10 @@ export function AuthPortal() {
       setOtpCode('');
       setBackupCode('');
       setEmailSentTo(null);
+      setEmailDeliveryMessage(null);
       setEmailOtpExpiresAt(null);
       setSandboxEmails([]);
-      setShowSimulatedInbox(false);
+      setShowSimulatedInbox(true);
       setErrorMsg(null);
     }
   }, [mfaChallenge]);
@@ -206,8 +216,15 @@ export function AuthPortal() {
     setSendingEmailOtp(true);
     try {
       const res = await authApi.sendEmailOtp(mfaChallenge.mfaChallengeToken);
+      const ttlMs = res.serverNow
+        ? Math.max(1000, res.expiresAt - res.serverNow)
+        : (res.ttlSeconds ?? 180) * 1000;
       setEmailSentTo(res.maskedEmail);
-      setEmailOtpExpiresAt(res.expiresAt);
+      setEmailOtpExpiresAt(Date.now() + ttlMs);
+      setEmailDeliveryMessage(
+        res.message ||
+          `6-digit verification code sent to ${res.maskedEmail} (valid for 180 seconds).`
+      );
       const inbox = await authApi.getSandboxInbox(mfaChallenge.mfaChallengeToken);
       setSandboxEmails(inbox.messages);
       setShowSimulatedInbox(true);
@@ -217,6 +234,19 @@ export function AuthPortal() {
       setSendingEmailOtp(false);
     }
   };
+
+  // Automatically dispatch Email OTP when user opens Email OTP tab if not yet sent
+  useEffect(() => {
+    if (
+      mfaChallenge &&
+      selectedMfaMethod === 'email_otp' &&
+      !emailSentTo &&
+      !sendingEmailOtp
+    ) {
+      void handleSendEmailOtp();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mfaChallenge, selectedMfaMethod]);
 
   const handleMfaSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -388,6 +418,26 @@ export function AuthPortal() {
                     >
                       <Check className="h-4 w-4 shrink-0 text-amber-600 dark:text-sky-400" />
                       <span>{demoNotice}</span>
+                    </div>
+                  )}
+
+                  {signedOutAlert && (
+                    <div
+                      role="alert"
+                      data-testid="signed-out-alert-banner"
+                      className="mb-5 flex items-start justify-between gap-3 rounded-xl border-2 border-rose-500 bg-rose-50 px-4 py-3.5 text-sm font-semibold text-rose-900 shadow-xs dark:border-rose-400 dark:bg-rose-500/15 dark:text-rose-100"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
+                        <span>{signedOutAlert}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={dismissSignedOutAlert}
+                        className="text-xs font-semibold underline opacity-80 hover:opacity-100"
+                      >
+                        Dismiss
+                      </button>
                     </div>
                   )}
 
@@ -710,11 +760,16 @@ export function AuthPortal() {
                         </div>
 
                         {emailSentTo && (
-                          <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400">
-                            <span>Code sent to {emailSentTo}</span>
-                            <span className="font-mono font-semibold tabular-nums">
-                              Expires in {formatDuration(emailOtpRemainingSec)}
-                            </span>
+                          <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:text-emerald-200">
+                            <div className="flex items-center justify-between gap-2 font-semibold">
+                              <span>Code dispatched to {emailSentTo}</span>
+                              <span className="font-mono tabular-nums">
+                                Expires in {formatDuration(emailOtpRemainingSec)}
+                              </span>
+                            </div>
+                            {emailDeliveryMessage && (
+                              <p className="mt-1 text-[11px] opacity-90">{emailDeliveryMessage}</p>
+                            )}
                           </div>
                         )}
 

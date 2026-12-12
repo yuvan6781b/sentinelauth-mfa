@@ -526,13 +526,15 @@ router.post('/mfa/email-otp/send', authRateLimiter, async (req, res) => {
   const userAgent = getUserAgent(req);
   const code = generateNumericOtp(6);
   const codeHash = hashSensitiveCode(code);
-  const expiresAt = Date.now() + SECURITY_POLICY.emailOtpTtlMs;
 
   const result = await mutateDatabase((db) => {
     const user = db.users.find((u) => u.id === payload.sub);
     if (!user || !user.mfa.emailOtpEnabled) {
       return { ok: false as const };
     }
+
+    const serverNow = Date.now();
+    const expiresAt = serverNow + SECURITY_POLICY.emailOtpTtlMs;
 
     user.mfa.pendingEmailOtp = {
       codeHash,
@@ -553,12 +555,17 @@ router.post('/mfa/email-otp/send', authRateLimiter, async (req, res) => {
       email: user.email,
       eventType: 'EMAIL_OTP_DISPATCHED',
       outcome: 'success',
-      details: 'Dispatched 3-minute 6-digit Email OTP verification code.',
+      details: 'Dispatched 180-second (3-minute) 6-digit Email OTP verification code.',
       ipAddress,
       userAgent,
     });
 
-    return { ok: true as const, maskedEmail: maskEmail(user.email) };
+    return {
+      ok: true as const,
+      maskedEmail: maskEmail(user.email),
+      serverNow,
+      expiresAt,
+    };
   });
 
   if (!result.ok) {
@@ -566,10 +573,15 @@ router.post('/mfa/email-otp/send', authRateLimiter, async (req, res) => {
     return;
   }
 
+  const ttlSeconds = Math.round(SECURITY_POLICY.emailOtpTtlMs / 1000);
   res.json({
     sent: true,
     maskedEmail: result.maskedEmail,
-    expiresAt,
+    serverNow: result.serverNow,
+    expiresAt: result.expiresAt,
+    ttlSeconds,
+    deliveryMode: 'sandbox',
+    message: `6-digit verification code generated (${ttlSeconds}s window). SMTP is not configured, so the code was delivered to the Live Sandbox Inbox below.`,
   });
 });
 

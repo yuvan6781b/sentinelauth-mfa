@@ -548,7 +548,7 @@ button {
   right: 0;
   z-index: 40;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   border-top: 1px solid var(--border-color);
   background: var(--bg-page);
   padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
@@ -591,4 +591,82 @@ button {
   border: 1px solid var(--border-color);
   border-radius: 16px;
   padding: 1.5rem;
+}
+
+.guided-card {
+  margin-bottom: 1.25rem;
+}
+
+.guided-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@media (min-width: 768px) {
+  .guided-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.guided-step {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 0.75rem;
+}
+
+.guided-step p {
+  margin: 0.25rem 0 0;
+}
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+@media (min-width: 900px) {
+  .vault-grid {
+    grid-template-columns: 1.35fr 1fr;
+    align-items: start;
+  }
+}
+
+.vault-game-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.6rem;
+}
+
+.vault-node {
+  min-height: 68px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+
+.vault-node.target {
+  background: var(--accent-primary);
+  color: var(--accent-primary-text);
+  border-color: var(--accent-cyan);
+}
+
+.vault-node.bonus {
+  background: var(--accent-secondary);
+  color: #ffffff;
+}
+
+.vault-node.hazard {
+  background: #e11d48;
+  color: #ffffff;
+}
+
+.badge-accent {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-cyan);
 }

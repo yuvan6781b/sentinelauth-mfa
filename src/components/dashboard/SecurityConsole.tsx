@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   FileText,
+  Gamepad2,
   KeyRound,
   Laptop,
   LogOut,
@@ -12,13 +13,16 @@ import { useAuth } from '../../context/AuthContext';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
 import { ThemeSwitcher } from '../ui/ThemeSwitcher';
 import { AuditLogsView } from './AuditLogsView';
+import { GuidedStepsCard } from './GuidedStepsCard';
 import { MfaSettingsView } from './MfaSettingsView';
 import { PasswordAndPolicyView } from './PasswordAndPolicyView';
 import { SessionsView } from './SessionsView';
+import { VaultHubView } from './VaultHubView';
 
-type ConsoleTab = 'mfa' | 'sessions' | 'audit' | 'password';
+type ConsoleTab = 'vault' | 'mfa' | 'sessions' | 'audit' | 'password';
 
 const NAV_ITEMS: Array<{ id: ConsoleTab; label: string; shortLabel: string; icon: typeof ShieldCheck }> = [
+  { id: 'vault', label: 'Game & Vault Hub', shortLabel: 'Vault', icon: Gamepad2 },
   { id: 'mfa', label: 'MFA & Factors', shortLabel: 'MFA', icon: ShieldCheck },
   { id: 'sessions', label: 'Active Sessions', shortLabel: 'Sessions', icon: Laptop },
   { id: 'audit', label: 'Audit Trail', shortLabel: 'Audit', icon: FileText },
@@ -27,12 +31,12 @@ const NAV_ITEMS: Array<{ id: ConsoleTab; label: string; shortLabel: string; icon
 
 export function SecurityConsole() {
   const { user, logout, registrationBackupCodes, dismissRegistrationBackupCodes } = useAuth();
-  const [activeTab, setActiveTab] = useState<ConsoleTab>('mfa');
+  const [activeTab, setActiveTab] = useState<ConsoleTab>('vault');
   const [copiedRegCodes, setCopiedRegCodes] = useState(false);
 
   if (!user) return null;
 
-  const activeLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'MFA & Factors';
+  const activeLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Game & Vault Hub';
 
   const copyRegCodes = async (codes: string[]) => {
     await navigator.clipboard.writeText(codes.join('\n'));
@@ -128,6 +132,12 @@ export function SecurityConsole() {
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 p-4 pb-24 sm:p-6 md:pb-10 lg:p-8">
+          <GuidedStepsCard
+            mfaConfigured={user.mfa.mfaConfigured}
+            activeTab={activeTab}
+            onNavigateTab={setActiveTab}
+          />
+          {activeTab === 'vault' && <VaultHubView onOpenMfaTab={() => setActiveTab('mfa')} />}
           {activeTab === 'mfa' && <MfaSettingsView />}
           {activeTab === 'sessions' && <SessionsView />}
           {activeTab === 'audit' && <AuditLogsView />}
@@ -140,7 +150,7 @@ export function SecurityConsole() {
         aria-label="Mobile Bottom Navigation"
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe md:hidden dark:border-white/10 dark:bg-[#090A0F]/95"
       >
-        <div className="grid grid-cols-4 items-center">
+        <div className="grid grid-cols-5 items-center">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

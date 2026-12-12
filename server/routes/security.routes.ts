@@ -3,9 +3,21 @@ import { Router } from 'express';
 import { SECURITY_POLICY } from '../config/security.ts';
 import { evaluatePasswordStrength, hashPassword, verifyPassword } from '../crypto/password.ts';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.ts';
-import { appendAuditLog, mutateDatabase, readDatabase, sanitizeSession } from '../storage/store.ts';
+import {
+  appendAuditLog,
+  ensureUserVault,
+  mutateDatabase,
+  readDatabase,
+  sanitizeSession,
+  sanitizeUser,
+} from '../storage/store.ts';
 import type { SessionRecord } from '../types/auth.types.ts';
-import { extractNonEmptyString, getClientIp, getUserAgent } from '../utils/validation.ts';
+import {
+  extractNonEmptyString,
+  getClientIp,
+  getUserAgent,
+  normalizeFullName,
+} from '../utils/validation.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -364,6 +376,112 @@ router.post('/admin/unlock/:userId', async (req: AuthenticatedRequest, res) => {
   }
 
   res.json({ ok: true });
+});
+
+router.get('/vault', (req: AuthenticatedRequest, res) => {
+  const user = sanitizeUser(req.authUser!);
+  res.json({ vault: user.vault, user });
+});
+
+router.post('/vault/profile', async (req: AuthenticatedRequest, res) => {
+  const displayName = normalizeFullName(req.body?.displayName);
+  const vaultTitle = extractNonEmptyString(req.body?.vaultTitle, 60);
+  const bioRaw = typeof req.body?.bio === 'string' ? req.body.bio.trim() : '';
+
+  if (!displayName) {
+    res.status(400).json({ error: 'Display name must be between 2 and 80 characters.' });
+    return;
+  }
+  if (!vaultTitle) {
+    res.status(400).json({ error: 'Vault codename / title is required (max 60 chars).' });
+    return;
+  }
+  if (bioRaw.length > 240) {
+    res.status(400).json({ error: 'Vault bio must be 240 characters or less.' });
+    return;
+  }
+
+  const user = req.authUser!;
+  const ipAddress = getClientIp(req);
+  const userAgent = getUserAgent(req);
+
+  const updated = await mutateDatabase((db) => {
+    const target = db.users.find((u) => u.id === user.id);
+    if (!target) return null;
+
+    const vault = ensureUserVault(target);
+    vault.displayName = displayName;
+    vault.vaultTitle = vaultTitle;
+    vault.bio = bioRaw || 'Protected by SentinelAuth multifactor authentication.';
+    target.fullName = displayName;
+    target.updatedAt = Date.now();
+
+    appendAuditLog(db, {
+      userId: target.id,
+      email: target.email,
+      eventType: 'VAULT_PROFILE_UPDATED',
+      outcome: 'success',
+      details: `Updated protected Vault profile (${vaultTitle}).`,
+      ipAddress,
+      userAgent,
+    });
+
+    return sanitizeUser(target);
+  });
+
+  if (!updated) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+
+  res.json({ user: updated, vault: updated.vault });
+});
+
+router.post('/vault/score', async (req: AuthenticatedRequest, res) => {
+  const rawScore = Number(req.body?.score);
+  const rawHits = Number(req.body?.hits ?? 0);
+
+  if (!Number.isInteger(rawScore) || rawScore < 0 || rawScore > 25000) {
+    res.status(400).json({ error: 'Valid game score (0–25000) is required.' });
+    return;
+  }
+
+  const hits = Number.isInteger(rawHits) && rawHits >= 0 ? Math.min(rawHits, 500) : 0;
+  const user = req.authUser!;
+  const ipAddress = getClientIp(req);
+  const userAgent = getUserAgent(req);
+
+  const updated = await mutateDatabase((db) => {
+    const target = db.users.find((u) => u.id === user.id);
+    if (!target) return null;
+
+    const vault = ensureUserVault(target);
+    const now = Date.now();
+    vault.points += rawScore;
+    vault.highScore = Math.max(vault.highScore, rawScore);
+    vault.gamesPlayed += 1;
+    vault.lastPlayedAt = now;
+    target.updatedAt = now;
+
+    appendAuditLog(db, {
+      userId: target.id,
+      email: target.email,
+      eventType: 'VAULT_GAME_SCORED',
+      outcome: 'success',
+      details: `Saved Reflex Vault run: +${rawScore} pts (${hits} hits). Total: ${vault.points} pts.`,
+      ipAddress,
+      userAgent,
+    });
+
+    return sanitizeUser(target);
+  });
+
+  if (!updated) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+
+  res.json({ user: updated, vault: updated.vault, earnedPoints: rawScore });
 });
 
 export default router;

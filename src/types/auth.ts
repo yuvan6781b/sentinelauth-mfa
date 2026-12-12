@@ -11,6 +11,16 @@ export interface UserMfaStatus {
   mfaConfigured: boolean;
 }
 
+export interface VaultProfile {
+  displayName: string;
+  vaultTitle: string;
+  bio: string;
+  points: number;
+  highScore: number;
+  gamesPlayed: number;
+  lastPlayedAt: number | null;
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -19,6 +29,7 @@ export interface UserProfile {
   createdAt: number;
   updatedAt: number;
   mfa: UserMfaStatus;
+  vault?: VaultProfile;
 }
 
 export interface SessionInfo {

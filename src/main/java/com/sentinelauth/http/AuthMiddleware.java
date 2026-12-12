@@ -41,16 +41,21 @@ public class AuthMiddleware {
             return null;
         }
 
-        Optional<UserSession> sessionOpt = sessionDao.findActiveByToken(token);
+        Optional<UserSession> sessionOpt = sessionDao.findByToken(token);
         if (sessionOpt.isEmpty()) {
-            HttpUtil.sendError(exchange, 401, "Session expired or revoked.");
+            HttpUtil.sendError(exchange, 401, "You have been signed out by the user");
             return null;
         }
 
         UserSession session = sessionOpt.get();
+        if (session.getExpiresAt() == null || session.getExpiresAt().getTime() <= System.currentTimeMillis()) {
+            HttpUtil.sendError(exchange, 401, "Session expired. Please sign in again.");
+            return null;
+        }
+
         Optional<User> userOpt = userDao.findById(session.getUserId());
         if (userOpt.isEmpty() || !userOpt.get().isActive()) {
-            HttpUtil.sendError(exchange, 401, "Account inactive or unavailable.");
+            HttpUtil.sendError(exchange, 401, "You have been signed out by the user");
             return null;
         }
 

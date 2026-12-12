@@ -142,7 +142,23 @@ export function appendSandboxEmail(
   return record;
 }
 
+export function ensureUserVault(user: UserRecord) {
+  if (!user.vault) {
+    user.vault = {
+      displayName: user.fullName,
+      vaultTitle: user.role === 'admin' ? 'Vault Commander' : 'Vault Member',
+      bio: 'Protected by SentinelAuth multifactor authentication.',
+      points: 100,
+      highScore: 0,
+      gamesPlayed: 0,
+      lastPlayedAt: null,
+    };
+  }
+  return user.vault;
+}
+
 export function sanitizeUser(user: UserRecord) {
+  const vault = ensureUserVault(user);
   return {
     id: user.id,
     email: user.email,
@@ -155,6 +171,15 @@ export function sanitizeUser(user: UserRecord) {
       emailOtpEnabled: user.mfa.emailOtpEnabled,
       backupCodesRemaining: user.mfa.backupCodeHashes.length,
       mfaConfigured: user.mfa.totpEnabled || user.mfa.emailOtpEnabled,
+    },
+    vault: {
+      displayName: vault.displayName,
+      vaultTitle: vault.vaultTitle,
+      bio: vault.bio,
+      points: vault.points,
+      highScore: vault.highScore,
+      gamesPlayed: vault.gamesPlayed,
+      lastPlayedAt: vault.lastPlayedAt,
     },
   };
 }
